@@ -1,11 +1,11 @@
-# ZeroFlow Privacy Policy and Data Handling
+# Zcry Privacy Policy and Data Handling
 
-ZeroFlow is designed to keep screen captures, text recognition, and configuration on your Linux machine by default. Network requests are only made when you explicitly trigger an online action (such as visual search, cloud translation, or music recognition).
+Zcry (Circle, capture, and search anything on your Linux screen) is designed to keep screen captures, text recognition, and configuration on your Linux machine by default. Network requests are only made when you explicitly trigger an online action (such as visual search, cloud translation, or music recognition).
 
 ## 1. Screen Captures and Images
 
-- **In-memory overlay session:** When you press the capture hotkey, ZeroFlow requests a single screenshot through `xdg-desktop-portal` (`ashpd`). The captured frame is held in memory (`LAST_FRAME` in `src-tauri/src/capture.rs`) and passed to the local overlay window only for the active session.
-- **No automatic disk persistence:** ZeroFlow does not save screenshots or cropped selections to disk automatically.
+- **In-memory overlay session:** When you press the capture hotkey, Zcry requests a single screenshot through `xdg-desktop-portal` (`ashpd`). The captured frame is held in memory (`LAST_FRAME` in `src-tauri/src/capture.rs`) and passed to the local overlay window only for the active session.
+- **No automatic disk persistence:** Zcry does not save screenshots or cropped selections to disk automatically.
 - **Explicit user actions:** Images are written to disk or clipboard only when you choose **Save** (via the native file dialog) or **Copy** (via `wl-copy` on Wayland).
 
 ## 2. Offline Local Processing
@@ -18,7 +18,7 @@ The following features run 100% locally on your device without sending data over
 
 ## 3. Opt-In Cloud Features
 
-ZeroFlow never uploads images, text, or audio in the background. External requests occur only when you click a cloud-backed action:
+Zcry never uploads images, text, or audio in the background. External requests occur only when you click a cloud-backed action:
 
 | Feature | Destination | Data Sent | Notes |
 |---|---|---|---|
@@ -38,5 +38,5 @@ ZeroFlow never uploads images, text, or audio in the background. External reques
 
 ## 5. Telemetry and Updates
 
-- **No telemetry or analytics:** ZeroFlow collects no usage telemetry, crash reports, or tracking identifiers.
+- **No telemetry or analytics:** Zcry collects no usage telemetry, crash reports, or tracking identifiers.
 - **No background auto-updater:** Releases are distributed as AppImage and Debian packages without a silent updater daemon.

@@ -1,6 +1,6 @@
-# Contributing to ZeroFlow
+# Contributing to Zcry
 
-ZeroFlow is a Linux port of [CircleFlow](https://github.com/keekyslusus/CircleFlow) (Windows/WPF),
+Zcry (Circle, capture, and search anything on your Linux screen) is a Linux port of [CircleFlow](https://github.com/keekyslusus/CircleFlow) (Windows/WPF),
 rebuilt with Tauri v2 + Svelte 5 + Rust. Ports of upstream logic must keep the port
 provenance in the file header where the original file had one.
 
@@ -26,7 +26,7 @@ pnpm tauri dev
 
 src-tauri/src/     Rust backend: settings, capture, providers, ocr, qr, shazam, translate, tray
 src/lib/           Svelte frontend: overlay (lasso, zoom), stores, search engines, IPC types
-docs/PLAN.md       Phased port plan and module map
+docs/              Architecture, packaging, and privacy documentation
 reference/CTS/     Windows upstream implementation - do not build on Linux
 tests/              Windows compatibility tests retained as reference; runtime tests live with Rust/Svelte
 
@@ -38,7 +38,7 @@ tests/              Windows compatibility tests retained as reference; runtime t
 - When porting a CircleFlow file, note the source file in a comment at the top:
   `// Port of reference/CTS/Capture/LassoPathSampler.cs`
 - User-visible strings live in one place per window; do not scatter literals.
-- Match CircleFlow's behavior first, deviate only with a note in `docs/PLAN.md`.
+- Match CircleFlow's behavior first, documenting any Linux-specific deviations in `docs/ARCHITECTURE.md`.
 
 ## License
 

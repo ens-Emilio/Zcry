@@ -1,6 +1,6 @@
-# ZeroFlow Linux packaging
+# Zcry Linux packaging
 
-ZeroFlow is packaged by Tauri for the desktop environments supported by the xdg desktop
+Zcry is packaged by Tauri for the desktop environments supported by the xdg desktop
 portal. The release configuration emits both an AppImage and a Debian package.
 
 ## Build prerequisites

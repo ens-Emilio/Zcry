@@ -8,3 +8,10 @@ Cargo.lock
 .env.*
 *.swp
 src-tauri/target/
+
+# Local planning, roadmap, and progress docs (not published to GitHub)
+PROGRESS.md
+docs/PLAN.md
+docs/PLAN_CONVERSION.md
+*ROADMAP*.md
+

@@ -1,4 +1,4 @@
-# ZeroFlow — Architecture
+# Zcry - Architecture
 
 ## Bird's-eye view
 
@@ -55,7 +55,7 @@ about search engines.
 ## Capture strategy
 
 - **Wayland (and X11, uniform path):** `xdg-desktop-portal` ScreenCast. One consent
-  prompt; ZeroFlow keeps the PipeWire stream node alive for instant capture.
+  prompt; Zcry keeps the PipeWire stream node alive for instant capture.
 - **X11 only fallback (Phase 4 if needed):** direct XSHM/XFixes grab, no portal.
 - The portal session is the reason Flatpak is an attractive target: the sandbox
   already speaks portal natively.
@@ -71,14 +71,14 @@ and location-spoof behavior port from `ShazamRequestThrottle`/`ShazamLocationPro
 `$XDG_CONFIG_HOME/zeroflow/settings.json`, camelCase JSON mirroring CircleFlow's
 `AppSettings` record field-for-field, so defaults and validation port 1:1. The one
 deliberate divergence is `hotkeyGesture`: CircleFlow's default `Ctrl+Alt+Space` is already
-grabbed by Paseo on the target desktop, so ZeroFlow ships `Ctrl+Alt+Z`.
+grabbed by Paseo on the target desktop, so Zcry ships `Ctrl+Alt+Z`.
 
 ## What deliberately does NOT port
 
 - Velopack updater → AppImage/Flatpak packages instead (distro update flows).
 - Win32 tray/notification code → StatusNotifierItem + libnotify.
 - WebView2 → default browser or a built-in WebKitGTK window (Phase 2 decision).
-- WPF everything → Svelte (see docs/PLAN.md module map).
+- WPF everything → Svelte.
 
 ## Search coordination
 
