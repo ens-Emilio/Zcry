@@ -17,7 +17,7 @@ Press a shortcut, circle or select any area, and search it with Google Lens, Yan
 
 Active Linux release (`v0.1.1`). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system design, [docs/PACKAGING.md](docs/PACKAGING.md) for builds, and [docs/PRIVACY.md](docs/PRIVACY.md) for privacy and data handling.
 
-[![Languages](https://img.shields.io/github/languages/top/ens-Emilio/ZeroFlow)](https://github.com/ens-Emilio/ZeroFlow)
+[![Languages](https://img.shields.io/github/languages/top/ens-Emilio/Zcry)](https://github.com/ens-Emilio/Zcry)
 
 ## Features (v0.1.1)
 

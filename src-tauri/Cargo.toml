@@ -4,7 +4,7 @@ version = "0.1.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Circle to Search for Linux — Tauri + Svelte port of CircleFlow"
-repository = "https://github.com/ens-Emilio/ZeroFlow"
+repository = "https://github.com/ens-Emilio/Zcry"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
