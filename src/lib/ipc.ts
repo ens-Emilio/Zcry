@@ -57,6 +57,10 @@ export const backend = {
     invoke<{ translatedText: string }>("translate_text", { text, targetLang }),
   translateImage: (jpegBase64: string, targetLang: string) =>
     invoke<{ translatedPngBase64: string }>("translate_image", { jpegBase64, targetLang }),
+  setHotkeysPaused: (paused: boolean) =>
+    invoke<void>("set_hotkeys_paused", { paused }),
+  askAiText: (query: string) =>
+    invoke<string | { answer?: string; text?: string; url?: string } | null | undefined>("ask_ai_text", { query }),
 };
 
 export const events = {

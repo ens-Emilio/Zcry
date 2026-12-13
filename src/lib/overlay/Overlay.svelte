@@ -1,17 +1,30 @@
 <script lang="ts">
   import LassoOverlay from "$lib/overlay/LassoOverlay.svelte";
-import TextOverlay from "../../pages/TextOverlay.svelte";
-  import { overlaySession, settings, toast, showToast } from "$lib/stores/index.svelte";
+  import TextOverlay from "../../pages/TextOverlay.svelte";
+  import { createFullScreenSelection } from "$lib/overlay/lasso.ts";
+  import {
+    accentCssValue,
+    overlaySession,
+    resolveAccentColors,
+    settings,
+    showToast,
+    toast,
+  } from "$lib/stores/index.svelte";
   import { backend } from "$lib/ipc.ts";
   import { listen } from "@tauri-apps/api/event";
   import type { UnlistenFn } from "@tauri-apps/api/event";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { playSound } from "$lib/sound.ts";
 
   function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-    return Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`${label} timed out (${ms/1000}s)`)), ms))]) as Promise<T>;
+    return Promise.race([
+      p,
+      new Promise<never>((_, rej) =>
+        setTimeout(() => rej(new Error(`${label} timed out (${ms / 1000}s)`)), ms)
+      ),
+    ]) as Promise<T>;
   }
 
   // Overlay is born visible (maximized) by config; we hide it with CSS.
@@ -23,14 +36,71 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
   let searchMenuOpen = $state(false);
   let translateMenuOpen = $state(false);
   let translationResult = $state<string | null>(null);
+  let askAiOpen = $state(false);
+  let askAiQuery = $state("");
+  let askAiBusy = $state(false);
+  let aiResult = $state<string | null>(null);
+  let askAiInput: HTMLInputElement | undefined = $state();
   let unlistenToggle: UnlistenFn | null = null;
   let selectedOcrWord = $state<string | null>(null);
   let unlistenFrame: UnlistenFn | null = null;
   let unlistenHotkey: UnlistenFn | null = null;
 
+  let accentCss = $derived(accentCssValue(settings.useSystemAccent));
+  let accentColors = $derived(resolveAccentColors(settings.useSystemAccent));
+
+  $effect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.style.setProperty("--zf-accent", accentCss);
+    }
+  });
+
+  async function refreshSettings() {
+    try {
+      const data = await backend.getSettings();
+      Object.assign(settings, data);
+      searchProvider = settings.searchProviderId;
+    } catch {
+      // Keep current in-memory defaults if backend settings cannot be read.
+    }
+  }
+
+  function resetOverlayState() {
+    mode = null;
+    searchMenuOpen = false;
+    translateMenuOpen = false;
+    translationResult = null;
+    askAiOpen = false;
+    askAiQuery = "";
+    askAiBusy = false;
+    aiResult = null;
+    selectedOcrWord = null;
+    overlaySession.ocrWords = [];
+    overlaySession.croppedDataUrl = null;
+    overlaySession.selectionBounds = null;
+    overlaySession.lassoPolygon = null;
+  }
+
   function handleKeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (!isVisible || mode !== null) return;
+      e.preventDefault();
+      const { bounds, path } = createFullScreenSelection(window.innerWidth, window.innerHeight);
+      playSound("selection_done");
+      void onComplete(bounds, path);
+      return;
+    }
+
     if (e.key !== "Escape") return;
-    if (translationResult) {
+    if (aiResult) {
+      e.stopPropagation();
+      aiResult = null;
+    } else if (askAiOpen) {
+      e.stopPropagation();
+      askAiOpen = false;
+    } else if (translationResult) {
       e.stopPropagation();
       translationResult = null;
     } else {
@@ -46,17 +116,16 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     }
   }
 
-  function handleToggle(e: any) {
+  function handleToggle(e: { payload: string }) {
     const dataUrl = e.payload;
     void backend.debugLog(`toggle-overlay len=${dataUrl?.length ?? 0}`);
     isVisible = !!dataUrl;
-    mode = null;
-    translationResult = null;
-    selectedOcrWord = null;
-    overlaySession.ocrWords = [];
-    overlaySession.croppedDataUrl = null;
-    overlaySession.selectionBounds = null;
-    if (!dataUrl) return;
+    resetOverlayState();
+    if (!dataUrl) {
+      overlaySession.screenshotDataUrl = null;
+      return;
+    }
+    void refreshSettings();
     playSound("overlay_opened");
     overlaySession.screenshotDataUrl = dataUrl;
     setTimeout(async () => {
@@ -73,6 +142,7 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
   onMount(() => {
     void (async () => {
       void backend.debugLog("Overlay mounted");
+      await refreshSettings();
       try {
         const win = getCurrentWindow();
         const visible = await win.isVisible();
@@ -80,11 +150,7 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
         if (visible) {
           const pending = await invoke<string | null>("get_pending_frame");
           if (pending) {
-            selectedOcrWord = null;
-            overlaySession.ocrWords = [];
-            overlaySession.croppedDataUrl = null;
-            overlaySession.selectionBounds = null;
-            translationResult = null;
+            resetOverlayState();
             isVisible = true;
             overlaySession.screenshotDataUrl = pending;
           }
@@ -92,7 +158,7 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       } catch (e) {
         console.error("[zf] recovery failed", e);
       }
-      unlistenFrame = await listen("zeroflow://overlay-frame", (e: any) => {
+      unlistenFrame = await listen<string>("zeroflow://overlay-frame", (e) => {
         overlaySession.screenshotDataUrl = e.payload;
       });
       unlistenHotkey = await listen("zeroflow://hotkey", () => {
@@ -102,7 +168,7 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       window.addEventListener("click", handleDocumentClick);
       const registerToggleListener = async () => {
         if (unlistenToggle) unlistenToggle();
-        unlistenToggle = await listen("zeroflow://toggle-overlay", handleToggle);
+        unlistenToggle = await listen<string>("zeroflow://toggle-overlay", handleToggle);
       };
       await registerToggleListener();
     })();
@@ -115,6 +181,7 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       window.removeEventListener("click", handleDocumentClick);
     };
   });
+
   async function onComplete(
     bounds: { x: number; y: number; width: number; height: number },
     path: { x: number; y: number }[]
@@ -122,7 +189,10 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     selectedOcrWord = null;
     overlaySession.ocrWords = [];
     translationResult = null;
+    aiResult = null;
+    askAiOpen = false;
     overlaySession.croppedDataUrl = null;
+    overlaySession.lassoPolygon = path;
     overlaySession.selectionBounds = bounds;
     let jpeg: string;
     try {
@@ -164,14 +234,19 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     playSound("tap");
     // If a word was selected via hit-test, search it; otherwise search
     // the whole recognized text.
-    const query = selectedOcrWord
-      ?? (overlaySession.ocrWords ?? []).map((w) => w.text).join(" ").trim();
+    const query =
+      selectedOcrWord ??
+      (overlaySession.ocrWords ?? []).map((w) => w.text).join(" ").trim();
     if (!query) {
       showToast("No text; run Text first", true);
       return;
     }
     try {
-      await withTimeout(backend.openSearch(query, searchProvider, settings.textSearchEngineId), 10_000, "Search");
+      await withTimeout(
+        backend.openSearch(query, searchProvider, settings.textSearchEngineId),
+        10_000,
+        "Search"
+      );
       showToast(`Searching: ${query.slice(0, 60)}`);
     } catch (e) {
       showToast(`Search failed: ${e}`, true);
@@ -187,8 +262,13 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       showToast("No text; run Text first", true);
       return;
     }
+    const targetLang = settings.translationTargetLanguage || settings.targetLang;
     try {
-      const result = await withTimeout(backend.translateText(text, settings.targetLang), 15_000, "Translate");
+      const result = await withTimeout(
+        backend.translateText(text, targetLang),
+        15_000,
+        "Translate"
+      );
       const translated = result.translatedText.trim();
       if (!translated) {
         showToast("Translation returned no text", true);
@@ -206,8 +286,13 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     playSound("tap");
     const jpeg = overlaySession.croppedDataUrl?.split(",")[1];
     if (!jpeg) return;
+    const targetLang = settings.translationTargetLanguage || settings.targetLang;
     try {
-      const result = await withTimeout(backend.translateImage(jpeg, settings.targetLang) as Promise<any>, 25_000, "Image translate");
+      const result = await withTimeout(
+        backend.translateImage(jpeg, targetLang),
+        25_000,
+        "Image translate"
+      );
       const translatedB64 = result.translatedPngBase64;
       void backend.debugLog(`translate image ok, ${translatedB64.length} b64 chars`);
       // Replace the crop preview with the translated image.
@@ -215,6 +300,45 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       showToast("Translated image ready (preview updated)");
     } catch (e) {
       showToast(`Translation failed: ${e}`, true);
+    }
+  }
+
+  async function toggleAskAi() {
+    playSound("tap");
+    askAiOpen = !askAiOpen;
+    if (askAiOpen) {
+      await tick();
+      askAiInput?.focus();
+    }
+  }
+
+  async function onAskAiSubmit(e: SubmitEvent) {
+    e.preventDefault();
+    const query = askAiQuery.trim();
+    if (!query || askAiBusy) return;
+    playSound("tap");
+    askAiBusy = true;
+    try {
+      const response = await withTimeout(backend.askAiText(query), 25_000, "Ask AI");
+      if (typeof response === "string" && response.trim()) {
+        aiResult = response.trim();
+      } else if (response && typeof response === "object") {
+        const text =
+          (typeof response.answer === "string" && response.answer.trim()) ||
+          (typeof response.text === "string" && response.text.trim()) ||
+          "";
+        if (text) {
+          aiResult = text;
+        } else {
+          showToast("Opened AI Mode");
+        }
+      } else {
+        showToast("Opened AI Mode");
+      }
+    } catch (err) {
+      showToast(`AI Mode failed: ${err}`, true);
+    } finally {
+      askAiBusy = false;
     }
   }
 
@@ -228,7 +352,9 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       showToast(`Could not stop music listening: ${e}`, true);
     }
     musicBusy = false;
-    try { musicUnlisten?.(); } catch {}
+    try {
+      musicUnlisten?.();
+    } catch {}
     musicUnlisten = null;
   }
 
@@ -242,23 +368,38 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     try {
       void backend.debugLog("Music chip clicked");
       showToast("Listening... keep music playing (12s)");
-      const { listen } = await import("@tauri-apps/api/event");
       let keepAlive: ReturnType<typeof setInterval> | null = null;
-      const unlisten = await listen("zeroflow://music-result", (e: any) => {
-        const r = e.payload as any;
+      const unlisten = await listen<Record<string, unknown>>("zeroflow://music-result", (e) => {
+        const r = e.payload;
         void backend.debugLog(`Music result: ${JSON.stringify(r)}`);
-        if (keepAlive) { clearInterval(keepAlive); keepAlive = null; }
+        if (keepAlive) {
+          clearInterval(keepAlive);
+          keepAlive = null;
+        }
         musicBusy = false;
-        try { unlisten(); musicUnlisten = null; } catch {}
-        if (r.status === "stub_ok") showToast(`Capture OK rms=${(r.rms as number ?? 0).toFixed(4)}; Shazam next build`);
-        else if (r.status === "matched") {
-          const rec = r.recognition ?? r.track;
-          showToast(`Matched: ${rec.title} - ${rec.artist}`);
-          if (rec.share_url) void backend.openUrl(rec.share_url).catch(() => {});
-        } else if (r.status === "no_audio") showToast("No audio captured (is music playing?)", true);
-        else if (r.status === "no_match") showToast("No match; try louder / longer", true);
-        else if (r.status === "rate_limited") showToast("Shazam rate-limited, retry later", true);
-        else showToast((r.error as string) ?? "Music error", true);
+        try {
+          unlisten();
+          musicUnlisten = null;
+        } catch {}
+        if (r.status === "stub_ok") {
+          showToast(`Capture OK rms=${((r.rms as number) ?? 0).toFixed(4)}; Shazam next build`);
+        } else if (r.status === "matched") {
+          const rec = (r.recognition ?? r.track) as {
+            title?: string;
+            artist?: string;
+            share_url?: string;
+          };
+          showToast(`Matched: ${rec?.title ?? "?"} - ${rec?.artist ?? "?"}`);
+          if (rec?.share_url) void backend.openUrl(rec.share_url).catch(() => {});
+        } else if (r.status === "no_audio") {
+          showToast("No audio captured (is music playing?)", true);
+        } else if (r.status === "no_match") {
+          showToast("No match; try louder / longer", true);
+        } else if (r.status === "rate_limited") {
+          showToast("Shazam rate-limited, retry later", true);
+        } else {
+          showToast((r.error as string) ?? "Music error", true);
+        }
       });
       musicUnlisten = unlisten;
       await backend.startMusicRecognition();
@@ -266,7 +407,9 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       void backend.debugLog(`Music error: ${String(e)}`);
       showToast(String(e), true);
       musicBusy = false;
-      try { musicUnlisten?.(); } catch {}
+      try {
+        musicUnlisten?.();
+      } catch {}
       musicUnlisten = null;
     }
   }
@@ -293,19 +436,26 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     if (!jpeg) return;
     void backend.debugLog(`search via ${searchProvider}, jpeg=${jpeg.length} b64`);
     try {
-      await withTimeout(backend.searchVisual(searchProvider, jpeg), 25_000, `Search (${searchProvider})`);
+      await withTimeout(
+        backend.searchVisual(searchProvider, jpeg),
+        25_000,
+        `Search (${searchProvider})`
+      );
       showToast(`Searching via ${searchProvider}...`);
     } catch (e) {
       showToast(`Search failed: ${e}`, true);
     }
   }
 
-
   async function onOcrWordSearch(word: string) {
     selectedOcrWord = word;
     void backend.debugLog(`selected OCR word: ${word}`);
     try {
-      await withTimeout(backend.openSearch(word, searchProvider, settings.textSearchEngineId), 10_000, "Search");
+      await withTimeout(
+        backend.openSearch(word, searchProvider, settings.textSearchEngineId),
+        10_000,
+        "Search"
+      );
       showToast(`Searching: ${word}`);
     } catch (e) {
       showToast(`Search failed: ${e}`, true);
@@ -321,7 +471,7 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     }
     void backend.debugLog(`QR: invoking scan_qr, ${jpeg.length} b64 chars`);
     try {
-      const qr = await withTimeout(backend.scanQr(jpeg) as Promise<any>, 10_000, "QR");
+      const qr = await withTimeout(backend.scanQr(jpeg), 10_000, "QR");
       void backend.debugLog(`QR: scan returned ${JSON.stringify(qr)}`);
       if (qr) {
         showToast(`QR: ${qr.text.slice(0, 60)}`);
@@ -340,7 +490,6 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       showToast(`QR scan failed: ${e}`, true);
     }
   }
-
 
   function onCopyImage() {
     playSound("tap");
@@ -374,7 +523,7 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
 </script>
 
 {#if isVisible}
-  <div class="overlay-container">
+  <div class="overlay-container" style="--zf-accent: {accentCss};">
     {#if overlaySession.screenshotDataUrl}
       <img class="backdrop" src={overlaySession.screenshotDataUrl} alt="" />
     {/if}
@@ -383,13 +532,56 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
       <div class="crop-panel">
         <img class="crop-preview" src={overlaySession.croppedDataUrl} alt="Selection" />
         {#if translationResult}
-          <section class="translation-result" aria-live="polite" aria-label="Translation result">
-            <div class="translation-heading">
+          <section class="result-card" aria-live="polite" aria-label="Translation result">
+            <div class="result-heading">
               <h2>Translation</h2>
-              <button class="translation-close" type="button" aria-label="Close translation" onclick={() => (translationResult = null)}>×</button>
+              <button
+                class="result-close"
+                type="button"
+                aria-label="Close translation"
+                onclick={() => (translationResult = null)}
+              >
+                ×
+              </button>
             </div>
             <p>{translationResult}</p>
           </section>
+        {/if}
+        {#if aiResult}
+          <section class="result-card" aria-live="polite" aria-label="AI Mode result">
+            <div class="result-heading">
+              <h2>AI Mode</h2>
+              <button
+                class="result-close"
+                type="button"
+                aria-label="Close AI result"
+                onclick={() => (aiResult = null)}
+              >
+                ×
+              </button>
+            </div>
+            <p>{aiResult}</p>
+          </section>
+        {/if}
+        {#if askAiOpen}
+          <form class="ask-ai-bar" onsubmit={onAskAiSubmit}>
+            <input
+              bind:this={askAiInput}
+              class="ask-ai-input"
+              type="text"
+              bind:value={askAiQuery}
+              placeholder="Ask AI..."
+              aria-label="Ask AI question"
+              disabled={askAiBusy}
+            />
+            <button
+              class="chip primary ask-ai-submit"
+              type="submit"
+              disabled={askAiBusy || !askAiQuery.trim()}
+            >
+              {askAiBusy ? "Asking..." : "Ask"}
+            </button>
+          </form>
         {/if}
         <div class="crop-toolbar" role="toolbar" aria-label="Selection actions">
           <div class="search-dropdown">
@@ -398,41 +590,56 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
               <span class="caret">▾</span>
             </button>
             {#if searchMenuOpen}
-            <div class="search-menu open">
-              <button class="menu-item" onclick={() => selectProvider("tracemoe")}>
-                <span class="menu-icon">🔍</span> trace.moe
-              </button>
-              <button class="menu-item" onclick={() => selectProvider("googlelens")}>
-                <span class="menu-icon">🌐</span> Google Lens
-              </button>
-              <button class="menu-item" onclick={() => selectProvider("yandeximages")}>
-                <span class="menu-icon">🖼️</span> Yandex Images
-              </button>
-              <button class="menu-item" onclick={() => selectProvider("pinterest")}>
-                <span class="menu-icon">📌</span> Pinterest
-              </button>
-            </div>
+              <div class="search-menu open">
+                <button class="menu-item" onclick={() => selectProvider("tracemoe")}>
+                  <span class="menu-icon">🔍</span> trace.moe
+                </button>
+                <button class="menu-item" onclick={() => selectProvider("googlelens")}>
+                  <span class="menu-icon">🌐</span> Google Lens
+                </button>
+                <button class="menu-item" onclick={() => selectProvider("yandeximages")}>
+                  <span class="menu-icon">🖼️</span> Yandex Images
+                </button>
+                <button class="menu-item" onclick={() => selectProvider("pinterest")}>
+                  <span class="menu-icon">📌</span> Pinterest
+                </button>
+              </div>
             {/if}
           </div>
           <button class="chip" onclick={onOcrText}>Text</button>
-    <div class="search-dropdown">
-      <button class="chip" onclick={() => (translateMenuOpen = !translateMenuOpen)}>
-        Translate <span class="caret">▾</span>
-      </button>
-      {#if translateMenuOpen}
-      <div class="search-menu open">
-        <button class="menu-item" onclick={() => { translateMenuOpen = false; void onOcrTranslate(); }}>
-          <span class="menu-icon">📝</span> Text (LibreTranslate)
-        </button>
-        <button class="menu-item" onclick={() => { translateMenuOpen = false; void onOcrTranslateImage(); }}>
-          <span class="menu-icon">🖼️</span> Image (Google)
-        </button>
-      </div>
-      {/if}
-    </div>
-    <button class="chip" onclick={onOcrSearchText}>Search text</button>
-    <button class="chip" onclick={onOcrSelect}>Select words</button>
-          <button class="chip" onclick={onMusic}>{musicBusy ? "Stop music" : "Music"}</button>
+          <div class="search-dropdown">
+            <button class="chip" onclick={() => (translateMenuOpen = !translateMenuOpen)}>
+              Translate <span class="caret">▾</span>
+            </button>
+            {#if translateMenuOpen}
+              <div class="search-menu open">
+                <button
+                  class="menu-item"
+                  onclick={() => {
+                    translateMenuOpen = false;
+                    void onOcrTranslate();
+                  }}
+                >
+                  <span class="menu-icon">📝</span> Text (LibreTranslate)
+                </button>
+                <button
+                  class="menu-item"
+                  onclick={() => {
+                    translateMenuOpen = false;
+                    void onOcrTranslateImage();
+                  }}
+                >
+                  <span class="menu-icon">🖼️</span> Image (Google)
+                </button>
+              </div>
+            {/if}
+          </div>
+          <button class="chip" onclick={onOcrSearchText}>Search text</button>
+          <button class="chip" onclick={onOcrSelect}>Select words</button>
+          <button class="chip" class:active={askAiOpen} onclick={toggleAskAi}>Ask AI</button>
+          <button class="chip" class:active={musicBusy} onclick={onMusic}>
+            {musicBusy ? "Stop music" : "Music"}
+          </button>
           <button class="chip" onclick={onScanQr}>QR</button>
           <button class="chip" onclick={onCopyImage}>Copy</button>
           <button class="chip" onclick={onSaveImage}>Save</button>
@@ -451,6 +658,9 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
         {onComplete}
         {onCancel}
         zoomEnabled={settings.overlayZoom}
+        penEnabled={settings.overlayPenEnabled}
+        strokeColor={accentColors.stroke}
+        fillColor={accentColors.fill}
         sourceDataUrl={overlaySession.screenshotDataUrl ?? ""}
         minDiagonalPx={settings.lassoMinDiagonalPx}
       />
@@ -486,7 +696,7 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     pointer-events: none;
     z-index: 1;
   }
-  .translation-result {
+  .result-card {
     width: min(60vw, 720px);
     max-height: 24vh;
     overflow: auto;
@@ -497,22 +707,22 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     color: #f2f2f4;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   }
-  .translation-heading {
+  .result-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
-  .translation-heading h2 {
+  .result-heading h2 {
     margin: 0;
     font-size: 15px;
   }
-  .translation-result p {
+  .result-card p {
     margin: 8px 0 0;
     white-space: pre-wrap;
     line-height: 1.45;
   }
-  .translation-close {
+  .result-close {
     border: 0;
     background: transparent;
     color: inherit;
@@ -529,16 +739,59 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     align-items: center;
     justify-content: center;
     gap: 18px;
+    cursor: default;
+  }
+  @keyframes selection-glow {
+    0%, 100% {
+      box-shadow:
+        0 12px 48px rgba(0, 0, 0, 0.7),
+        0 0 18px color-mix(in srgb, var(--zf-accent, #4285f4) 42%, transparent);
+    }
+    50% {
+      box-shadow:
+        0 12px 48px rgba(0, 0, 0, 0.7),
+        0 0 28px color-mix(in srgb, var(--zf-accent, #4285f4) 72%, transparent);
+    }
   }
   .crop-preview {
     max-width: 60vw;
     max-height: 60vh;
     border-radius: 10px;
-    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.7);
+    border: 1.5px solid color-mix(in srgb, var(--zf-accent, #4285f4) 75%, transparent);
+    animation: selection-glow 2.4s ease-in-out infinite;
+  }
+  .ask-ai-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px 6px 14px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--zf-accent, #4285f4) 55%, rgba(255, 255, 255, 0.25));
+    background: rgba(24, 24, 28, 0.92);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    width: min(440px, 82vw);
+  }
+  .ask-ai-input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: #f2f2f4;
+    font: 14px system-ui, sans-serif;
+    outline: none;
+  }
+  .ask-ai-input::placeholder {
+    color: rgba(242, 242, 244, 0.55);
+  }
+  .ask-ai-submit {
+    padding: 6px 14px;
   }
   .crop-toolbar {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 10px;
+    max-width: 92vw;
   }
   .chip {
     padding: 9px 18px;
@@ -552,13 +805,21 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
   .chip:hover {
     background: rgba(60, 60, 64, 0.9);
   }
+  .chip:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .chip.active {
+    background: color-mix(in srgb, var(--zf-accent, #4285f4) 24%, rgba(30, 30, 32, 0.9));
+    border-color: var(--zf-accent, #4285f4);
+  }
   .chip.primary {
-    background: #7c5cff;
-    border-color: #7c5cff;
+    background: var(--zf-accent, #4285f4);
+    border-color: var(--zf-accent, #4285f4);
     color: white;
   }
-  .chip.primary:hover {
-    background: #6a4be8;
+  .chip.primary:hover:not(:disabled) {
+    filter: brightness(0.92);
   }
   .search-dropdown {
     position: relative;
@@ -609,7 +870,9 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
   .menu-item:hover {
     background: rgba(60, 60, 64, 0.9);
   }
-  .menu-icon { font-size: 16px; }
+  .menu-icon {
+    font-size: 16px;
+  }
   .toast {
     position: fixed;
     bottom: 32px;
@@ -622,9 +885,13 @@ import TextOverlay from "../../pages/TextOverlay.svelte";
     font: 14px system-ui, sans-serif;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
     transition: opacity 0.2s;
+    z-index: 40;
   }
   .toast.error {
     background: rgba(80, 20, 20, 0.92);
   }
-  :global(:focus-visible) { outline: 2px solid #4285f4; outline-offset: 2px; }
+  :global(:focus-visible) {
+    outline: 2px solid var(--zf-accent, #4285f4);
+    outline-offset: 2px;
+  }
 </style>

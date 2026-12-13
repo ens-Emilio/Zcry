@@ -90,6 +90,35 @@ async fn start_token_server(port: u16) -> Result<String, String> {
     }
 }
 
+const MAX_UPSCALE_FACTOR: f64 = 2.5;
+const MAX_UPSCALE_PIXELS: f64 = 1_900_000.0;
+
+pub(crate) fn compute_upscale_dimensions(width: u32, height: u32) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (width, height);
+    }
+    let pixels = (width as f64) * (height as f64);
+    if pixels >= MAX_UPSCALE_PIXELS {
+        return (width, height);
+    }
+    let scale = MAX_UPSCALE_FACTOR.min((MAX_UPSCALE_PIXELS / pixels).sqrt());
+    if scale <= 1.0 {
+        return (width, height);
+    }
+    let new_w = ((width as f64) * scale).floor().max(1.0) as u32;
+    let new_h = ((height as f64) * scale).floor().max(1.0) as u32;
+    (new_w, new_h)
+}
+
+pub(crate) fn upscale_for_translation(img: image::DynamicImage) -> image::DynamicImage {
+    let (w, h) = (img.width(), img.height());
+    let (new_w, new_h) = compute_upscale_dimensions(w, h);
+    if (new_w, new_h) == (w, h) {
+        return img;
+    }
+    img.resize_exact(new_w, new_h, image::imageops::FilterType::Lanczos3)
+}
+
 /// Translates an image in-situ with Google's image translation:
 /// 1. GET the init page to obtain the signing challenge
 /// 2. Run the challenge in a hidden webview (via initialization script)
@@ -100,8 +129,13 @@ async fn start_token_server(port: u16) -> Result<String, String> {
 pub async fn translate_image(
     app: tauri::AppHandle,
     jpeg_base64: String,
-    target_lang: String,
+    target_lang: Option<String>,
 ) -> Result<serde_json::Value, String> {
+    let settings = crate::settings::load();
+    let target_lang = crate::settings::resolve_translation_target_language(
+        target_lang.as_deref(),
+        &settings,
+    );
     eprintln!("zeroflow: translate_image invoked, {} b64 chars, target {}", jpeg_base64.len(), target_lang);
 
     let jpeg = STANDARD.decode(jpeg_base64.trim())
@@ -122,9 +156,10 @@ pub async fn translate_image(
         .map_err(|e| format!("challenge: {e}"))?;
     eprintln!("zeroflow: translate challenge ok, program {} bytes, interpreter {} bytes", program.len(), interpreter.len());
 
-    // The image must be sent as PNG; convert the JPEG crop.
+    // The image must be sent as PNG; convert and pre-upscale small crops for legibility.
     let img = image::load_from_memory(&jpeg)
         .map_err(|e| format!("image decode: {e}"))?;
+    let img = upscale_for_translation(img);
     let mut png_bytes = Vec::new();
     {
         let mut cursor = std::io::Cursor::new(&mut png_bytes);
@@ -276,8 +311,39 @@ mod tests {
     }
 
     #[test]
+    fn read_challenge_parses_html_script_fixture() {
+        let html = r#"<!doctype html><html><head><script>
+            window.WIZ_global_data = {"SNlM0e":"token","mnsUbf" : "%.@.\"prog\\\"1\",null,null,null,null,[null,null,null,null,null,\"window.ridgeslice={};\"],null,\"state-42\"]","cfb2h":"boq"};
+        </script></head><body></body></html>"#;
+        let (program, interpreter, state) = read_challenge(html).expect("html fixture");
+        assert_eq!(program, "prog\"1");
+        assert_eq!(interpreter, "window.ridgeslice={};");
+        assert_eq!(state, "state-42");
+    }
+
+    #[test]
     fn read_challenge_rejects_missing_marker() {
         let error = read_challenge("<html></html>").expect_err("missing challenge must fail");
         assert!(error.contains("mnsUbf missing"));
+    }
+
+    #[test]
+    fn upscale_dimensions_respect_2_5x_and_1_9mp_cap() {
+        assert_eq!(compute_upscale_dimensions(200, 100), (500, 250));
+
+        let (med_w, med_h) = compute_upscale_dimensions(1000, 800);
+        assert!(med_w > 1000 && med_h > 800);
+        assert!((med_w as f64) / 1000.0 <= 2.5);
+        assert!((med_w as u64) * (med_h as u64) <= 1_900_000);
+
+        assert_eq!(compute_upscale_dimensions(1920, 1080), (1920, 1080));
+        assert_eq!(compute_upscale_dimensions(0, 100), (0, 100));
+    }
+
+    #[test]
+    fn upscale_for_translation_resizes_small_image() {
+        let small = image::DynamicImage::new_rgb8(120, 80);
+        let resized = upscale_for_translation(small);
+        assert_eq!((resized.width(), resized.height()), (300, 200));
     }
 }

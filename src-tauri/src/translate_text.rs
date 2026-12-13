@@ -3,16 +3,21 @@
 use serde_json::json;
 
 #[tauri::command]
-pub async fn translate_text(text: String, target_lang: String) -> Result<serde_json::Value, String> {
+pub async fn translate_text(
+    text: String,
+    target_lang: Option<String>,
+) -> Result<serde_json::Value, String> {
     let endpoint = std::env::var("LIBRETRANSLATE_URL")
         .unwrap_or_else(|_| "https://libretranslate.com/translate".into());
     let text_trim = text.trim().to_string();
     if text_trim.is_empty() {
         return Err("nothing to translate".into());
     }
-    if target_lang.trim().is_empty() {
-        return Err("target language is empty".into());
-    }
+    let settings = crate::settings::load();
+    let target = crate::settings::resolve_translation_target_language(
+        target_lang.as_deref(),
+        &settings,
+    );
 
     let client = reqwest::Client::new();
     let resp = client
@@ -20,7 +25,7 @@ pub async fn translate_text(text: String, target_lang: String) -> Result<serde_j
         .json(&json!({
             "q": text_trim,
             "source": "auto",
-            "target": target_lang,
+            "target": target,
             "format": "text",
         }))
         .send()

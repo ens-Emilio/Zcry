@@ -1,10 +1,17 @@
 <script lang="ts">
   // Lasso overlay (Canvas 2D). Pointer drag -> sampled path -> bounds on release.
   import { onMount } from "svelte";
-  import { LassoPath, type Point } from "./lasso.ts";
+  import {
+    LassoPath,
+    appendSampledPoint,
+    drawPenStroke,
+    drawSmoothLassoPath,
+    type Point,
+  } from "./lasso.ts";
   import { OverlayZoomCamera } from "./zoom.ts";
   import { backend } from "../ipc.ts";
   import { playSound } from "../sound.ts";
+  import { showToast } from "../stores/index.svelte.ts";
 
   let {
     onComplete,
@@ -15,6 +22,7 @@
     strokeWidth = 4,
     fillColor = "rgba(66, 133, 244, 0.12)",
     zoomEnabled = false,
+    penEnabled = true,
     sourceDataUrl = "",
   }: {
     onComplete: (bounds: { x: number; y: number; width: number; height: number }, path: Point[]) => void;
@@ -25,6 +33,7 @@
     strokeWidth?: number;
     fillColor?: string;
     zoomEnabled?: boolean;
+    penEnabled?: boolean;
     sourceDataUrl?: string;
   } = $props();
 
@@ -32,10 +41,49 @@
 
   let path = new LassoPath(2);
   let dragging = $state(false);
+  let penDragging = $state(false);
+  let penStrokes: Point[][] = [];
+  let activePenStroke: Point[] | null = null;
   let dpr = 1;
   let sourceCanvas: HTMLCanvasElement | null = null;
   let sourceImage: HTMLImageElement | null = null;
+  let glowRafId: number | null = null;
   const zoomCamera = new OverlayZoomCamera({ scale: 2, lensDiameterPx: 156, borderWidthPx: 3, crosshair: true });
+
+  function stopGlowLoop() {
+    if (glowRafId !== null) {
+      cancelAnimationFrame(glowRafId);
+      glowRafId = null;
+    }
+  }
+
+  function startGlowLoop() {
+    if (glowRafId !== null) return;
+    const tick = () => {
+      if (!dragging) {
+        glowRafId = null;
+        return;
+      }
+      redraw();
+      glowRafId = requestAnimationFrame(tick);
+    };
+    glowRafId = requestAnimationFrame(tick);
+  }
+
+  function resetSessionState() {
+    dragging = false;
+    penDragging = false;
+    stopGlowLoop();
+    path = new LassoPath(sampleDistancePx);
+    penStrokes = [];
+    activePenStroke = null;
+    zoomCamera.reset();
+    if (sourceCanvas) {
+      const sctx = sourceCanvas.getContext("2d");
+      sctx?.clearRect(0, 0, sourceCanvas.width, sourceCanvas.height);
+    }
+    redraw();
+  }
 
   function resize() {
     if (!canvas) return;
@@ -61,14 +109,23 @@
   }
 
   function loadSource() {
-    if (!sourceDataUrl || !sourceCanvas) return;
-    sourceImage = new Image();
-    sourceImage.onload = () => { drawSource(); redraw(); };
-    sourceImage.src = sourceDataUrl;
+    if (!sourceDataUrl || !sourceCanvas) {
+      sourceImage = null;
+      return;
+    }
+    const img = new Image();
+    sourceImage = img;
+    img.onload = () => {
+      if (sourceImage !== img) return;
+      drawSource();
+      redraw();
+    };
+    img.src = sourceDataUrl;
   }
 
   $effect(() => {
     sourceDataUrl;
+    resetSessionState();
     loadSource();
   });
 
@@ -79,30 +136,62 @@
     requestAnimationFrame(() => resize());
     window.addEventListener("resize", resize);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dragging) {
-        dragging = false;
-        path = new LassoPath(sampleDistancePx);
-        redraw();
+      if (e.key === "Escape" && (dragging || penDragging)) {
+        resetSessionState();
         onCancel?.();
+        return;
+      }
+      if (
+        penEnabled &&
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "z"
+      ) {
+        if (penDragging && activePenStroke) {
+          e.preventDefault();
+          penDragging = false;
+          activePenStroke = null;
+          redraw();
+          showToast("Undone");
+        } else if (penStrokes.length > 0) {
+          e.preventDefault();
+          penStrokes.pop();
+          redraw();
+          showToast("Undone");
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", onKey);
+      stopGlowLoop();
+      zoomCamera.reset();
+      sourceImage = null;
+      sourceCanvas = null;
     };
   });
 
   function redraw() {
     const c = canvas;
     if (!c) return;
-    const ctx = c.getContext("2d")!;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+    for (const stroke of penStrokes) {
+      drawPenStroke(ctx, stroke);
+    }
+    if (penDragging && activePenStroke) {
+      drawPenStroke(ctx, activePenStroke);
+    }
+
     if (!dragging) return;
     const pts = path.points;
     const point = pts[pts.length - 1];
-    if (zoomEnabled && zoomCamera && sourceCanvas && point) {
+    if (zoomEnabled && sourceCanvas && point) {
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       zoomCamera.setSource(sourceCanvas);
@@ -111,17 +200,29 @@
       ctx.restore();
     }
     if (pts.length < 2) return;
-    ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = strokeWidth + 1;
+
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
+    ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.fillStyle = fillColor;
-    ctx.beginPath();
-    ctx.moveTo(pts[0]!.x, pts[0]!.y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i]!.x, pts[i]!.y);
-    ctx.closePath();
+    drawSmoothLassoPath(ctx, pts, true);
     ctx.fill();
+
+    ctx.shadowColor = strokeColor;
+    ctx.shadowBlur = 8 + pulse * 10;
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = strokeWidth + 1;
     ctx.stroke();
+    ctx.restore();
+  }
+
+  function pointerEventsFor(e: PointerEvent): PointerEvent[] {
+    if (typeof e.getCoalescedEvents === "function") {
+      const coalesced = e.getCoalescedEvents();
+      if (coalesced.length > 0) return coalesced;
+    }
+    return [e];
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -131,32 +232,71 @@
     // A freshly created overlay window mounts this page before it is mapped,
     // so innerWidth/Height were 0 at resize() time: re-measure now.
     if (canvas && (canvas.width === 0 || canvas.height === 0)) resize();
+
+    if (penEnabled && e.ctrlKey && !e.altKey && !e.shiftKey) {
+      penDragging = true;
+      activePenStroke = [{ x: e.clientX, y: e.clientY }];
+      playSound("tap");
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      redraw();
+      return;
+    }
+
     void backend.debugLog(`lasso down at ${e.clientX},${e.clientY} canvas ${canvas?.width}x${canvas?.height}`);
     dragging = true;
     playSound("tap");
     path = new LassoPath(sampleDistancePx);
     path.add({ x: e.clientX, y: e.clientY });
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    startGlowLoop();
     redraw();
   }
 
   function onPointerMove(e: PointerEvent) {
+    if (penDragging && activePenStroke) {
+      for (const ev of pointerEventsFor(e)) {
+        appendSampledPoint(activePenStroke, { x: ev.clientX, y: ev.clientY }, sampleDistancePx);
+      }
+      redraw();
+      return;
+    }
     if (!dragging) return;
-    path.add({ x: e.clientX, y: e.clientY });
+    for (const ev of pointerEventsFor(e)) {
+      path.add({ x: ev.clientX, y: ev.clientY });
+    }
     redraw();
   }
 
   function onPointerUp(e: PointerEvent) {
-    dragging = false;
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+
+    if (penDragging) {
+      penDragging = false;
+      if (activePenStroke && activePenStroke.length >= 2) {
+        penStrokes.push(activePenStroke);
+      }
+      activePenStroke = null;
+      redraw();
+      return;
+    }
+
+    if (!dragging) return;
+    dragging = false;
+    stopGlowLoop();
+    zoomCamera.reset();
     // guard: single point = accidental tap / WebKit lost pointermove -> ignore, don't close
-    if (path.points.length < 2) { void backend.debugLog(`lasso up, pts=${path.points.length} ignored (tap)`); return; }
+    if (path.points.length < 2) {
+      void backend.debugLog(`lasso up, pts=${path.points.length} ignored (tap)`);
+      redraw();
+      return;
+    }
     const bounds = path.bounds();
     void backend.debugLog(`lasso up, pts=${path.points.length}, bounds=${JSON.stringify(bounds)}`);
     if (bounds && Math.hypot(bounds.width, bounds.height) >= minDiagonalPx) {
       playSound("selection_done");
       onComplete(bounds, [...path.points]);
     } else {
+      redraw();
       onCancel?.();
     }
   }
@@ -169,11 +309,19 @@
   onpointerup={onPointerUp}
   onpointermove={onPointerMove}
   onpointercancel={(e) => {
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    if (penDragging) {
+      penDragging = false;
+      activePenStroke = null;
+      redraw();
+      return;
+    }
     if (!dragging) return;
     dragging = false;
+    stopGlowLoop();
+    zoomCamera.reset();
     path = new LassoPath(sampleDistancePx);
     redraw();
-    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
     onCancel?.();
   }}
 ></canvas>

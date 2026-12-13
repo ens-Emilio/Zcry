@@ -3,6 +3,18 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+fn default_translation_target_language() -> String {
+    String::from("en")
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_false() -> bool {
+    false
+}
+
 /// ZeroFlow settings, stored as JSON under $XDG_CONFIG_HOME/zeroflow/settings.json.
 /// Mirrors CircleFlow's AppSettings record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +40,16 @@ pub struct Settings {
     pub app_language_tag: String,
     pub onboarding_completed: bool,
     pub target_lang: String,
+    #[serde(default = "default_translation_target_language")]
+    pub translation_target_language: String,
+    #[serde(default = "default_true")]
+    pub overlay_pen_enabled: bool,
+    #[serde(default = "default_false")]
+    pub hotkeys_paused: bool,
+    #[serde(default = "default_false")]
+    pub use_google_lens_ocr: bool,
+    #[serde(default = "default_true")]
+    pub use_system_accent: bool,
 }
 
 impl Default for Settings {
@@ -54,6 +76,11 @@ impl Default for Settings {
             app_language_tag: String::new(),
             onboarding_completed: false,
             target_lang: String::from("pt-BR"),
+            translation_target_language: default_translation_target_language(),
+            overlay_pen_enabled: default_true(),
+            hotkeys_paused: default_false(),
+            use_google_lens_ocr: default_false(),
+            use_system_accent: default_true(),
         }
     }
 }
@@ -82,9 +109,27 @@ pub fn save(settings: &Settings) -> std::io::Result<()> {
     fs::write(settings_path(), text)
 }
 
+pub(crate) fn resolve_translation_target_language(
+    explicit: Option<&str>,
+    settings: &Settings,
+) -> String {
+    if let Some(lang) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return lang.to_string();
+    }
+    let configured = settings.translation_target_language.trim();
+    if !configured.is_empty() {
+        return configured.to_string();
+    }
+    let legacy = settings.target_lang.trim();
+    if !legacy.is_empty() {
+        return legacy.to_string();
+    }
+    default_translation_target_language()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{resolve_translation_target_language, Settings};
 
     #[test]
     fn frontend_camel_case_settings_deserialize() {
@@ -95,12 +140,61 @@ mod tests {
             "hotkeyGesture": "Ctrl+Alt+Z",
             "hideDelayMilliseconds": 150,
             "onboardingCompleted": true,
-            "targetLang": "en"
+            "targetLang": "en",
+            "translationTargetLanguage": "ja",
+            "overlayPenEnabled": false,
+            "hotkeysPaused": true,
+            "useGoogleLensOcr": true,
+            "useSystemAccent": false
         })).unwrap();
         assert_eq!(settings.search_provider_id, "pinterest");
         assert_eq!(settings.hotkey_gesture, "Ctrl+Alt+Z");
         assert_eq!(settings.hide_delay_milliseconds, 150);
         assert!(settings.onboarding_completed);
         assert_eq!(settings.target_lang, "en");
+        assert_eq!(settings.translation_target_language, "ja");
+        assert!(!settings.overlay_pen_enabled);
+        assert!(settings.hotkeys_paused);
+        assert!(settings.use_google_lens_ocr);
+        assert!(!settings.use_system_accent);
+    }
+
+    #[test]
+    fn defaults_match_v011_specification() {
+        let settings = Settings::default();
+        assert_eq!(settings.translation_target_language, "en");
+        assert!(settings.overlay_pen_enabled);
+        assert!(!settings.hotkeys_paused);
+        assert!(!settings.use_google_lens_ocr);
+        assert!(settings.use_system_accent);
+    }
+
+    #[test]
+    fn old_v010_json_deserializes_with_new_field_defaults() {
+        let legacy_json = r#"{
+            "searchProviderId": "tracemoe",
+            "textSearchEngineId": "duckduckgo",
+            "hotkeyGesture": "Ctrl+Alt+Z",
+            "uiSounds": false,
+            "targetLang": "pt-BR"
+        }"#;
+        let settings: Settings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(settings.search_provider_id, "tracemoe");
+        assert_eq!(settings.text_search_engine_id, "duckduckgo");
+        assert!(!settings.ui_sounds);
+        assert_eq!(settings.translation_target_language, "en");
+        assert!(settings.overlay_pen_enabled);
+        assert!(!settings.hotkeys_paused);
+        assert!(!settings.use_google_lens_ocr);
+        assert!(settings.use_system_accent);
+    }
+
+    #[test]
+    fn translation_target_language_prefers_explicit_then_settings() {
+        let mut settings = Settings::default();
+        settings.translation_target_language = "fr".into();
+        assert_eq!(resolve_translation_target_language(Some("es"), &settings), "es");
+        assert_eq!(resolve_translation_target_language(Some("  "), &settings), "fr");
+        assert_eq!(resolve_translation_target_language(None, &settings), "fr");
     }
 }

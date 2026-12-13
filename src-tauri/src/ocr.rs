@@ -22,15 +22,41 @@ pub struct OcrDocument {
 
 #[tauri::command]
 pub async fn ocr(png_base64: String, lang_tag: String) -> Result<OcrDocument, String> {
-    tokio::task::block_in_place(|| run_ocr(png_base64, lang_tag))
-}
-
-fn run_ocr(png_base64: String, lang_tag: String) -> Result<OcrDocument, String> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(png_base64.trim())
         .map_err(|e| format!("base64 decode: {e}"))?;
-    let img = image::load_from_memory(&bytes)
+    let use_lens = crate::settings::load().use_google_lens_ocr;
+    ocr_with_providers(
+        use_lens,
+        || crate::providers::lens_ocr(&bytes, &lang_tag),
+        || tokio::task::block_in_place(|| run_ocr_bytes(&bytes, &lang_tag)),
+    )
+    .await
+}
+
+async fn ocr_with_providers<FLens, FutLens, FTess>(
+    use_lens: bool,
+    lens_fn: FLens,
+    tesseract_fn: FTess,
+) -> Result<OcrDocument, String>
+where
+    FLens: FnOnce() -> FutLens,
+    FutLens: std::future::Future<Output = Result<OcrDocument, String>>,
+    FTess: FnOnce() -> Result<OcrDocument, String>,
+{
+    if use_lens {
+        match lens_fn().await {
+            Ok(doc) if !doc.words.is_empty() => return Ok(doc),
+            Ok(_) => eprintln!("zeroflow: Google Lens OCR returned empty, falling back to Tesseract"),
+            Err(e) => eprintln!("zeroflow: Google Lens OCR failed ({e}), falling back to Tesseract"),
+        }
+    }
+    tesseract_fn()
+}
+
+fn run_ocr_bytes(bytes: &[u8], lang_tag: &str) -> Result<OcrDocument, String> {
+    let img = image::load_from_memory(bytes)
         .map_err(|e| format!("decode image: {e}"))?;
     let mut png = Vec::new();
     img.to_rgba8()
@@ -107,4 +133,74 @@ fn run_ocr(png_base64: String, lang_tag: String) -> Result<OcrDocument, String> 
     }
     eprintln!("zeroflow: ocr {} words (lang {lang})", words.len());
     Ok(OcrDocument { words, language_tag: lang })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ocr_with_providers, OcrDocument, OcrWord};
+
+    fn sample_doc(tag: &str, text: &str) -> OcrDocument {
+        OcrDocument {
+            words: vec![OcrWord {
+                text: text.into(),
+                x: 1.0,
+                y: 2.0,
+                width: 10.0,
+                height: 5.0,
+            }],
+            language_tag: tag.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn disabled_lens_uses_tesseract_directly() {
+        let doc = ocr_with_providers(
+            false,
+            || async { panic!("lens should not be invoked when disabled") },
+            || Ok(sample_doc("eng", "local")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(doc.language_tag, "eng");
+        assert_eq!(doc.words[0].text, "local");
+    }
+
+    #[tokio::test]
+    async fn enabled_lens_returns_lens_words_when_non_empty() {
+        let doc = ocr_with_providers(
+            true,
+            || async { Ok(sample_doc("lens", "cloud")) },
+            || panic!("tesseract fallback should not run when lens succeeds"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(doc.language_tag, "lens");
+        assert_eq!(doc.words[0].text, "cloud");
+    }
+
+    #[tokio::test]
+    async fn enabled_lens_falls_back_to_tesseract_on_error_or_empty() {
+        let on_err = ocr_with_providers(
+            true,
+            || async { Err("network down".into()) },
+            || Ok(sample_doc("eng", "fallback-err")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(on_err.words[0].text, "fallback-err");
+
+        let on_empty = ocr_with_providers(
+            true,
+            || async {
+                Ok(OcrDocument {
+                    words: vec![],
+                    language_tag: "lens".into(),
+                })
+            },
+            || Ok(sample_doc("eng", "fallback-empty")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(on_empty.words[0].text, "fallback-empty");
+    }
 }

@@ -17,12 +17,22 @@ export class OverlayZoomCamera {
   #crosshair: boolean;
   #ctx: CanvasRenderingContext2D | null = null;
   #sourceCanvas: HTMLCanvasElement | null = null;
+  #active = false;
+  #lastCenter: Point | null = null;
 
   constructor(config: ZoomConfig) {
     this.#scale = config.scale;
     this.#lensRadius = config.lensDiameterPx / 2;
     this.#borderWidth = config.borderWidthPx;
     this.#crosshair = config.crosshair;
+  }
+
+  get isActive(): boolean {
+    return this.#active;
+  }
+
+  get lastCenter(): Point | null {
+    return this.#lastCenter ? { ...this.#lastCenter } : null;
   }
 
   setSource(canvas: HTMLCanvasElement) {
@@ -33,15 +43,25 @@ export class OverlayZoomCamera {
     this.#ctx = ctx;
   }
 
+  reset(): void {
+    this.#active = false;
+    this.#lastCenter = null;
+    this.#ctx = null;
+    this.#sourceCanvas = null;
+  }
+
   drawAt(center: Point): void {
     const ctx = this.#ctx;
     const src = this.#sourceCanvas;
     if (!ctx || !src || src.width === 0 || src.height === 0) return;
 
+    this.#active = true;
+    this.#lastCenter = { x: center.x, y: center.y };
+
     const radius = this.#lensRadius;
     const scale = this.#scale;
-    const srcW = radius * 2 / scale;
-    const srcH = radius * 2 / scale;
+    const srcW = Math.min(src.width, (radius * 2) / scale);
+    const srcH = Math.min(src.height, (radius * 2) / scale);
     const srcX = Math.max(0, Math.min(src.width - srcW, center.x - srcW / 2));
     const srcY = Math.max(0, Math.min(src.height - srcH, center.y - srcH / 2));
 

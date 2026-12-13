@@ -31,6 +31,11 @@ export interface Settings {
   hiddenSearchProviderIds: string[];
   appLanguageTag: string;
   targetLang: string;
+  translationTargetLanguage: string;
+  overlayPenEnabled: boolean;
+  hotkeysPaused: boolean;
+  useGoogleLensOcr: boolean;
+  useSystemAccent: boolean;
   onboardingCompleted: boolean;
 }
 
@@ -53,6 +58,11 @@ export const settings = $state<Settings>({
   searchProviderId: "googlelens",
   hiddenSearchProviderIds: ["yandeximages"],
   targetLang: "pt-BR",
+  translationTargetLanguage: "en",
+  overlayPenEnabled: true,
+  hotkeysPaused: false,
+  useGoogleLensOcr: false,
+  useSystemAccent: true,
   appLanguageTag: "",
   onboardingCompleted: false,
 });
@@ -89,10 +99,48 @@ export const musicState = $state({
 });
 
 export const toast = $state({ message: "", isError: false, visible: false });
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function showToast(message: string, isError = false) {
   toast.message = message;
   toast.isError = isError;
   toast.visible = true;
-  setTimeout(() => (toast.visible = false), 3000);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toast.visible = false), 3000);
+}
+
+export const DEFAULT_ACCENT_COLOR = "#4285f4";
+
+export function accentCssValue(useSystemAccent: boolean): string {
+  if (!useSystemAccent) return DEFAULT_ACCENT_COLOR;
+  if (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("color", "AccentColor")) {
+    return "AccentColor";
+  }
+  return DEFAULT_ACCENT_COLOR;
+}
+
+export function resolveAccentColors(useSystemAccent: boolean): { stroke: string; fill: string } {
+  const fallback = { stroke: DEFAULT_ACCENT_COLOR, fill: "rgba(66, 133, 244, 0.14)" };
+  if (!useSystemAccent || typeof document === "undefined") return fallback;
+  const cssVal = accentCssValue(true);
+  if (cssVal === DEFAULT_ACCENT_COLOR) return fallback;
+
+  const probe = document.createElement("span");
+  probe.style.color = cssVal;
+  probe.style.display = "none";
+  document.body?.appendChild(probe);
+  const computed = getComputedStyle(probe).color;
+  probe.remove();
+
+  const match = computed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+  if (!match) return fallback;
+  const r = Number(match[1]);
+  const g = Number(match[2]);
+  const b = Number(match[3]);
+  const a = match[4] !== undefined ? Number(match[4]) : 1;
+  if (a === 0) return fallback;
+  return {
+    stroke: `rgb(${r}, ${g}, ${b})`,
+    fill: `rgba(${r}, ${g}, ${b}, 0.14)`,
+  };
 }

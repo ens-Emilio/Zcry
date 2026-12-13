@@ -46,7 +46,7 @@ export class LassoPath {
     return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
   }
 
-  // Point-in-polygon hit test (ray casting) — used to crop the screenshot to
+  // Point-in-polygon hit test (ray casting) - used to crop the screenshot to
   // the circled region, matching CircleFlow's crop behavior.
   contains(p: Point): boolean {
     const pts = this.#points;
@@ -63,12 +63,77 @@ export class LassoPath {
   }
 
   drawTo(ctx: CanvasRenderingContext2D): void {
-    const pts = this.#points;
-    if (pts.length < 2) return;
-    ctx.beginPath();
-    ctx.moveTo(pts[0]!.x, pts[0]!.y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i]!.x, pts[i]!.y);
-    ctx.closePath();
-    ctx.stroke();
+    drawSmoothLassoPath(ctx, this.#points, true);
+    if (this.#points.length >= 2) ctx.stroke();
   }
+}
+
+export function createFullScreenSelection(
+  width: number,
+  height: number
+): { bounds: { x: number; y: number; width: number; height: number }; path: Point[] } {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  return {
+    bounds: { x: 0, y: 0, width: w, height: h },
+    path: [
+      { x: 0, y: 0 },
+      { x: w, y: 0 },
+      { x: w, y: h },
+      { x: 0, y: h },
+    ],
+  };
+}
+
+export function appendSampledPoint(pts: Point[], next: Point, minDistancePx = 2): boolean {
+  const last = pts[pts.length - 1];
+  if (last) {
+    const dx = next.x - last.x;
+    const dy = next.y - last.y;
+    if (dx * dx + dy * dy < minDistancePx * minDistancePx) return false;
+  }
+  pts.push(next);
+  return true;
+}
+
+export function drawSmoothLassoPath(
+  ctx: CanvasRenderingContext2D,
+  pts: readonly Point[],
+  closePath = true
+): void {
+  if (pts.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0]!.x, pts[0]!.y);
+  if (pts.length === 2) {
+    ctx.lineTo(pts[1]!.x, pts[1]!.y);
+  } else {
+    for (let i = 1; i < pts.length - 1; i++) {
+      const curr = pts[i]!;
+      const next = pts[i + 1]!;
+      const midX = (curr.x + next.x) / 2;
+      const midY = (curr.y + next.y) / 2;
+      ctx.quadraticCurveTo(curr.x, curr.y, midX, midY);
+    }
+    const last = pts[pts.length - 1]!;
+    ctx.lineTo(last.x, last.y);
+  }
+  if (closePath) ctx.closePath();
+}
+
+export function drawPenStroke(ctx: CanvasRenderingContext2D, pts: readonly Point[]): void {
+  if (pts.length < 2) return;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  drawSmoothLassoPath(ctx, pts, false);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 7;
+  ctx.stroke();
+
+  drawSmoothLassoPath(ctx, pts, false);
+  ctx.strokeStyle = "#e53935";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.restore();
 }

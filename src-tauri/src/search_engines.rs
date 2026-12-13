@@ -30,6 +30,13 @@ fn search_url(query: &str, provider: &str, engine: &str) -> Result<String, Strin
     Ok(template.replace(QUERY_PLACEHOLDER, &urlencoding::encode(query)))
 }
 
+pub fn build_ai_mode_url(query: &str) -> String {
+    format!(
+        "https://www.google.com/search?udm=50&q={}",
+        urlencoding::encode(query.trim())
+    )
+}
+
 #[tauri::command]
 pub fn open_search(query: String, provider: String, engine: String) -> Result<(), String> {
     let url = search_url(&query, &provider, &engine)?;
@@ -42,7 +49,7 @@ pub fn open_search(query: String, provider: String, engine: String) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{search_url, MATCH_IMAGE_SEARCH};
+    use super::{build_ai_mode_url, search_url, MATCH_IMAGE_SEARCH};
 
     #[test]
     fn unknown_engine_is_not_silently_routed() {
@@ -71,6 +78,14 @@ mod tests {
         assert_eq!(
             search_url("a b", "googlelens", "bing").unwrap(),
             "https://www.bing.com/search?q=a%20b"
+        );
+    }
+
+    #[test]
+    fn build_ai_mode_url_encodes_query_with_udm_50() {
+        assert_eq!(
+            build_ai_mode_url("  what is rust & tauri?  "),
+            "https://www.google.com/search?udm=50&q=what%20is%20rust%20%26%20tauri%3F"
         );
     }
 }
