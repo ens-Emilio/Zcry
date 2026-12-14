@@ -216,7 +216,7 @@ pub fn set_hotkeys_paused(app: tauri::AppHandle, paused: bool) -> Result<(), Str
     apply_hotkeys_paused(&app, paused)
 }
 
-fn spawn_overlay_toggle(handle: tauri::AppHandle) {
+pub(crate) fn spawn_overlay_toggle(handle: tauri::AppHandle) {
     // Spawn async: grab the frame BEFORE showing the overlay so
     // the screenshot does not contain the overlay itself.
     tauri::async_runtime::spawn(async move {

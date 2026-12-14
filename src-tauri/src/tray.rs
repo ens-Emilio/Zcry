@@ -23,6 +23,7 @@ pub fn sync_hotkeys_paused(app: &tauri::AppHandle, paused: bool) {
 
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let paused = crate::settings::load().hotkeys_paused;
+    let capture_item = MenuItem::with_id(app, "capture", "Capture Screen", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let music_item = MenuItem::with_id(app, "music", "Music", true, None::<&str>)?;
     let pause_item = MenuItem::with_id(
@@ -33,7 +34,10 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         None::<&str>,
     )?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings_item, &music_item, &pause_item, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&capture_item, &settings_item, &music_item, &pause_item, &quit_item],
+    )?;
 
     app.manage(PauseHotkeysMenuItem(pause_item));
 
@@ -52,6 +56,9 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let handle = app.handle().clone();
     app.on_menu_event(move |_app, event: MenuEvent| match event.id.as_ref() {
+        "capture" => {
+            crate::hotkey::spawn_overlay_toggle(handle.clone());
+        }
         "settings" => {
             if let Some(w) = handle.get_webview_window("settings") {
                 let _ = w.show();
