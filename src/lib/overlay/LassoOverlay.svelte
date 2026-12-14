@@ -50,6 +50,17 @@
   let glowRafId: number | null = null;
   const zoomCamera = new OverlayZoomCamera({ scale: 2, lensDiameterPx: 156, borderWidthPx: 3, crosshair: true });
 
+  let rafPending = false;
+
+  function scheduleRedraw() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      redraw();
+    });
+  }
+
   function stopGlowLoop() {
     if (glowRafId !== null) {
       cancelAnimationFrame(glowRafId);
@@ -58,16 +69,7 @@
   }
 
   function startGlowLoop() {
-    if (glowRafId !== null) return;
-    const tick = () => {
-      if (!dragging) {
-        glowRafId = null;
-        return;
-      }
-      redraw();
-      glowRafId = requestAnimationFrame(tick);
-    };
-    glowRafId = requestAnimationFrame(tick);
+    // Redraw is driven by pointer events via scheduleRedraw() for smooth WebKitGTK performance.
   }
 
   function resetSessionState() {
@@ -201,7 +203,6 @@
     }
     if (pts.length < 2) return;
 
-    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -209,8 +210,13 @@
     drawSmoothLassoPath(ctx, pts, true);
     ctx.fill();
 
-    ctx.shadowColor = strokeColor;
-    ctx.shadowBlur = 8 + pulse * 10;
+    // Fast two-pass glow (avoids WebKitGTK CPU shadowBlur stall on 1080p+ canvases)
+    ctx.globalAlpha = 0.28;
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = strokeWidth + 8;
+    ctx.stroke();
+
+    ctx.globalAlpha = 1;
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = strokeWidth + 1;
     ctx.stroke();
@@ -257,14 +263,14 @@
       for (const ev of pointerEventsFor(e)) {
         appendSampledPoint(activePenStroke, { x: ev.clientX, y: ev.clientY }, sampleDistancePx);
       }
-      redraw();
+      scheduleRedraw();
       return;
     }
     if (!dragging) return;
     for (const ev of pointerEventsFor(e)) {
       path.add({ x: ev.clientX, y: ev.clientY });
     }
-    redraw();
+    scheduleRedraw();
   }
 
   function onPointerUp(e: PointerEvent) {

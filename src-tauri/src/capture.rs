@@ -15,6 +15,7 @@ pub struct Point {
 }
 
 static LAST_FRAME: Mutex<Option<DynamicImage>> = Mutex::new(None);
+static LAST_FRAME_DATA_URL: Mutex<Option<String>> = Mutex::new(None);
 
 /// Takes a full-screen screenshot via the portal and returns it as a PNG data URL.
 /// The frame is also cached in memory for crop_selection.
@@ -34,17 +35,22 @@ pub async fn grab_frame_inner(interactive: bool) -> Result<String, String> {
         }
     };
 
-    let img = image::load_from_memory(&bytes).map_err(|e| format!("decode screenshot: {e}"))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let data_url = format!("data:image/png;base64,{b64}");
+    *LAST_FRAME_DATA_URL.lock().unwrap() = Some(data_url.clone());
 
-    let mut png = Vec::new();
-    img.to_rgba8()
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .map_err(|e| format!("encode png: {e}"))?;
+    // Decode in a background blocking task so the overlay opens immediately without waiting
+    // on unoptimized debug-mode PNG decoding.
+    tokio::task::spawn_blocking(move || {
+        match image::load_from_memory(&bytes) {
+            Ok(img) => {
+                *LAST_FRAME.lock().unwrap() = Some(img);
+            }
+            Err(e) => eprintln!("zcry: background decode screenshot failed: {e}"),
+        }
+    });
 
-    *LAST_FRAME.lock().unwrap() = Some(img);
-
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
-    Ok(format!("data:image/png;base64,{b64}"))
+    Ok(data_url)
 }
 
 async fn grab_via_portal(interactive: bool) -> Result<Vec<u8>, String> {
@@ -112,18 +118,7 @@ async fn grab_via_cli_fallback() -> Result<Vec<u8>, String> {
 /// finished loading and missed the toggle-overlay event.
 #[tauri::command]
 pub async fn get_pending_frame() -> Result<Option<String>, String> {
-    let guard = LAST_FRAME.lock().unwrap();
-    match guard.as_ref() {
-        Some(img) => {
-            let mut png = Vec::new();
-            img.to_rgba8()
-                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-                .map_err(|e| format!("encode png: {e}"))?;
-            let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
-            Ok(Some(format!("data:image/png;base64,{b64}")))
-        }
-        None => Ok(None),
-    }
+    Ok(LAST_FRAME_DATA_URL.lock().unwrap().clone())
 }
 
 /// Crops the cached frame to the lasso polygon (keeps pixels inside the polygon),
