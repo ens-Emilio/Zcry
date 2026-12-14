@@ -14,7 +14,8 @@ tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 
 # Desktop integration
-ashpd = { version = "0.13", features = ["screenshot"] }  # xdg-desktop-portal
+ashpd = { version = "0.13", features = ["screenshot", "global_shortcuts"] }  # xdg-desktop-portal
+futures-util = "0.3"
 notify-rust = "4"                     # libnotify
 dirs = "5"                            # XDG paths
 
@@ -47,3 +48,7 @@ uuid = { version = "1.28.0", features = ["v4"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = true

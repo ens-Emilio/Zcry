@@ -8,12 +8,123 @@ use std::str::FromStr;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use futures_util::StreamExt;
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::capture;
 
 static LAST_TOGGLE: Mutex<Option<Instant>> = Mutex::new(None);
+static PORTAL_TASK: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
+
+fn is_wayland_session() -> bool {
+    std::env::var("XDG_SESSION_TYPE")
+        .map(|v| v.eq_ignore_ascii_case("wayland"))
+        .unwrap_or(false)
+}
+
+pub fn to_xdg_trigger(gesture: &str) -> String {
+    gesture
+        .split('+')
+        .map(|part| {
+            let token = part.trim();
+            let compact: String = token
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+                .to_ascii_lowercase();
+            match compact.as_str() {
+                "ctrl" | "control" => "CTRL".to_string(),
+                "alt" => "ALT".to_string(),
+                "shift" => "SHIFT".to_string(),
+                "super" | "meta" | "win" | "windows" | "logo" => "LOGO".to_string(),
+                "printscreen" | "prtsc" | "prtscn" | "print" | "snapshot" => "Print".to_string(),
+                "space" => "space".to_string(),
+                other if other.len() == 1 => other.to_string(),
+                _ => token.to_string(),
+            }
+        })
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn should_debounce_toggle() -> bool {
+    let mut guard = LAST_TOGGLE.lock().unwrap();
+    if let Some(t) = *guard {
+        if t.elapsed().as_millis() < 400 {
+            return true;
+        }
+    }
+    *guard = Some(Instant::now());
+    false
+}
+
+fn stop_wayland_portal_shortcut() {
+    if let Some(task) = PORTAL_TASK.lock().unwrap().take() {
+        task.abort();
+    }
+}
+
+fn start_wayland_portal_shortcut(app: tauri::AppHandle, gesture: String) {
+    stop_wayland_portal_shortcut();
+    let trigger = to_xdg_trigger(&gesture);
+    let task = tauri::async_runtime::spawn(async move {
+        use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+
+        let portal = match GlobalShortcuts::new().await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("zcry: GlobalShortcuts portal unavailable: {e}");
+                return;
+            }
+        };
+        let session = match portal.create_session(Default::default()).await {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("zcry: GlobalShortcuts create_session failed: {e}");
+                return;
+            }
+        };
+        let shortcuts = [NewShortcut::new("toggle_overlay", "Toggle Zcry overlay")
+            .preferred_trigger(trigger.as_str())];
+        match portal
+            .bind_shortcuts(&session, &shortcuts, None, Default::default())
+            .await
+        {
+            Ok(req) => {
+                if let Err(e) = req.response() {
+                    eprintln!("zcry: GlobalShortcuts bind_shortcuts response error: {e}");
+                    return;
+                }
+            }
+            Err(e) => {
+                eprintln!("zcry: GlobalShortcuts bind_shortcuts failed: {e}");
+                return;
+            }
+        }
+        eprintln!("zcry: Wayland GlobalShortcuts bound ({trigger})");
+
+        let mut stream = match portal.receive_activated().await {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("zcry: GlobalShortcuts receive_activated failed: {e}");
+                return;
+            }
+        };
+        while let Some(activated) = stream.next().await {
+            if activated.shortcut_id() != "toggle_overlay" {
+                continue;
+            }
+            if crate::settings::load().hotkeys_paused || should_debounce_toggle() {
+                continue;
+            }
+            spawn_overlay_toggle(app.clone());
+        }
+        drop(session);
+    });
+    *PORTAL_TASK.lock().unwrap() = Some(task);
+}
 
 pub fn parse_shortcut(gesture: &str) -> Result<Shortcut, String> {
     let trimmed = gesture.trim();
@@ -48,6 +159,7 @@ pub fn parse_shortcut(gesture: &str) -> Result<Shortcut, String> {
 }
 
 pub fn register_configured_shortcut(app: &tauri::AppHandle) -> Result<(), String> {
+    stop_wayland_portal_shortcut();
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
 
@@ -56,23 +168,30 @@ pub fn register_configured_shortcut(app: &tauri::AppHandle) -> Result<(), String
         return Ok(());
     }
 
+    if is_wayland_session() {
+        start_wayland_portal_shortcut(app.clone(), current.hotkey_gesture.clone());
+    }
+
     let shortcut = parse_shortcut(&current.hotkey_gesture)?;
     let handle = app.clone();
-    gs.on_shortcut(shortcut, move |_app, _sc, event| {
-        if event.state == ShortcutState::Pressed {
-            {
-                let mut guard = LAST_TOGGLE.lock().unwrap();
-                if let Some(t) = *guard {
-                    if t.elapsed().as_millis() < 400 {
-                        return;
-                    }
+    let x11_result = gs
+        .on_shortcut(shortcut, move |_app, _sc, event| {
+            if event.state == ShortcutState::Pressed {
+                if should_debounce_toggle() {
+                    return;
                 }
-                *guard = Some(Instant::now());
+                spawn_overlay_toggle(handle.clone());
             }
-            spawn_overlay_toggle(handle.clone());
+        })
+        .map_err(|e| format!("register shortcut: {e}"));
+
+    if is_wayland_session() {
+        if let Err(e) = x11_result {
+            eprintln!("zcry: X11 fallback shortcut skipped on Wayland: {e}");
         }
-    })
-    .map_err(|e| format!("register shortcut: {e}"))
+        return Ok(());
+    }
+    x11_result
 }
 
 pub fn apply_hotkeys_paused(app: &tauri::AppHandle, paused: bool) -> Result<(), String> {
@@ -81,9 +200,8 @@ pub fn apply_hotkeys_paused(app: &tauri::AppHandle, paused: bool) -> Result<(), 
     crate::settings::save(&current).map_err(|e| e.to_string())?;
 
     if paused {
-        app.global_shortcut()
-            .unregister_all()
-            .map_err(|e| format!("unregister shortcut: {e}"))?;
+        stop_wayland_portal_shortcut();
+        let _ = app.global_shortcut().unregister_all();
     } else {
         register_configured_shortcut(app)?;
     }
@@ -280,8 +398,16 @@ pub async fn show_overlay(window: &tauri::Window) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_shortcut;
+    use super::{parse_shortcut, to_xdg_trigger};
     use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+
+    #[test]
+    fn to_xdg_trigger_formats_wayland_portal_triggers() {
+        assert_eq!(to_xdg_trigger("Ctrl+Alt+Z"), "CTRL+ALT+z");
+        assert_eq!(to_xdg_trigger("Win+Shift+S"), "LOGO+SHIFT+s");
+        assert_eq!(to_xdg_trigger("Print Screen"), "Print");
+        assert_eq!(to_xdg_trigger("Ctrl+Alt+Space"), "CTRL+ALT+space");
+    }
 
     #[test]
     fn parse_shortcut_supports_print_screen_variants() {
