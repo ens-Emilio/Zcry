@@ -32,6 +32,7 @@
   // "lasso" = drawing; "crop" = focused crop shown with the action toolbar.
   // "text" = selectable words over the OCR crop.
   let mode = $state<"lasso" | "crop" | "text" | null>(null);
+  let detectedKind = $state<"image" | "text" | "qr">("image");
   let searchProvider = $state(settings.searchProviderId);
   let searchMenuOpen = $state(false);
   let textMenuOpen = $state(false);
@@ -68,6 +69,7 @@
 
   function resetOverlayState() {
     mode = null;
+    detectedKind = "image";
     searchMenuOpen = false;
     textMenuOpen = false;
     translateMenuOpen = false;
@@ -207,8 +209,35 @@
     // Show the focused crop with the action toolbar; the user picks what
     // to do with it (search, copy, save) before the overlay goes away.
     overlaySession.croppedDataUrl = `data:image/jpeg;base64,${jpeg}`;
+    detectedKind = "image";
     mode = "crop";
     void backend.debugLog(`crop done, mode=crop, jpeg=${jpeg.length} b64, visible=${isVisible}`);
+    void detectCropContent(jpeg);
+  }
+
+  async function detectCropContent(jpeg: string) {
+    const targetUrl = `data:image/jpeg;base64,${jpeg}`;
+    try {
+      const [qr, ocrResult] = await Promise.all([
+        settings.scanQrCodes ? backend.scanQr(jpeg).catch(() => null) : Promise.resolve(null),
+        backend.ocr(jpeg, settings.ocrLanguageTag || "eng").catch(() => null),
+      ]);
+      if (overlaySession.croppedDataUrl !== targetUrl) return;
+      if (qr) {
+        detectedKind = "qr";
+        return;
+      }
+      const words = ocrResult?.words ?? [];
+      if (words.length > 0) {
+        overlaySession.ocrWords = words;
+        const totalChars = words.reduce((acc, w) => acc + w.text.trim().length, 0);
+        if (words.length >= 3 || totalChars >= 15) {
+          detectedKind = "text";
+        }
+      }
+    } catch {
+      // keep default "image"
+    }
   }
 
   async function onOcrText() {
@@ -589,7 +618,8 @@
         <div class="crop-toolbar" role="toolbar" aria-label="Selection actions">
           <div class="search-dropdown">
             <button
-              class="chip primary"
+              class="chip"
+              class:primary={detectedKind === "image"}
               type="button"
               onclick={(e) => {
                 e.stopPropagation();
@@ -612,7 +642,7 @@
                   <span class="menu-icon">📌</span> Pinterest
                 </button>
                 <button class="menu-item" onclick={() => selectProvider("tracemoe")}>
-                  <span class="menu-icon">🔍</span> trace.moe
+                  <span class="menu-icon">🔍</span> trace.moe (Anime)
                 </button>
               </div>
             {/if}
@@ -620,6 +650,7 @@
           <div class="search-dropdown">
             <button
               class="chip"
+              class:primary={detectedKind === "text"}
               type="button"
               onclick={(e) => {
                 e.stopPropagation();
@@ -702,7 +733,7 @@
           <button class="chip" class:active={musicBusy} onclick={onMusic}>
             {musicBusy ? "Stop" : "Music"}
           </button>
-          <button class="chip" onclick={onScanQr}>QR</button>
+          <button class="chip" class:primary={detectedKind === "qr"} onclick={onScanQr}>QR</button>
           <button class="chip" onclick={onCopyImage}>Copy</button>
           <button class="chip" onclick={onSaveImage}>Save</button>
           <button class="chip close-chip" onclick={onCloseCrop} aria-label="Close" title="Close (Esc)">✕</button>

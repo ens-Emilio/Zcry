@@ -90,9 +90,52 @@ pub async fn search_pinterest(jpeg_base64: String) -> Result<serde_json::Value, 
     Ok(serde_json::json!({ "url": search }))
 }
 
-/// Uploads bytes to a free anonymous file host and returns the public URL.
-/// 0x0.st: no account, no key, files expire after ~30 days of inactivity.
+/// Uploads bytes to a temporary anonymous image host and returns the public URL.
+/// Primary: litterbox.catbox.moe (1h expiry); fallback: 0x0.st.
 async fn upload_to_host(jpeg: &[u8]) -> Result<String, String> {
+    match upload_to_litterbox(jpeg).await {
+        Ok(url) => Ok(url),
+        Err(lb_err) => {
+            eprintln!("zcry: litterbox upload failed ({lb_err}), falling back to 0x0.st");
+            upload_to_0x0(jpeg)
+                .await
+                .map_err(|ox_err| format!("litterbox: {lb_err}; 0x0.st: {ox_err}"))
+        }
+    }
+}
+
+async fn upload_to_litterbox(jpeg: &[u8]) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("upload client: {e}"))?;
+    let part = reqwest::multipart::Part::bytes(jpeg.to_vec())
+        .mime_str("image/jpeg")
+        .map_err(|e| format!("mime: {e}"))?
+        .file_name("zcry.jpg");
+    let form = reqwest::multipart::Form::new()
+        .text("reqtype", "fileupload")
+        .text("time", "1h")
+        .part("fileToUpload", part);
+    let resp = client
+        .post("https://litterbox.catbox.moe/resources/internals/api.php")
+        .header("User-Agent", "Zcry/0.1.1 (https://github.com/ens-Emilio/Zcry)")
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| format!("request: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let url = resp.text().await.map_err(|e| format!("read: {e}"))?;
+    let url = url.trim().to_string();
+    if !url.starts_with("https://") {
+        return Err(format!("unexpected body: {}", &url[..url.len().min(100)]));
+    }
+    Ok(url)
+}
+
+async fn upload_to_0x0(jpeg: &[u8]) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
@@ -104,23 +147,24 @@ async fn upload_to_host(jpeg: &[u8]) -> Result<String, String> {
     let form = reqwest::multipart::Form::new().part("file", part);
     let resp = client
         .post("https://0x0.st")
-        .header("User-Agent", "ZeroFlow/0.1 (https://github.com/ens-Emilio/ZeroFlow)")
+        .header("User-Agent", "Zcry/0.1.1 (https://github.com/ens-Emilio/Zcry)")
         .multipart(form)
         .send()
         .await
-        .map_err(|e| format!("upload failed: {e}"))?;
+        .map_err(|e| format!("request: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("upload host returned {}", resp.status()));
+        return Err(format!("HTTP {}", resp.status()));
     }
-    let url = resp.text().await.map_err(|e| format!("upload read: {e}"))?;
+    let url = resp.text().await.map_err(|e| format!("read: {e}"))?;
     let url = url.trim().to_string();
     if !url.starts_with("https://") {
-        return Err(format!("upload host returned unexpected body: {}", &url[..url.len().min(100)]));
+        return Err(format!("unexpected body: {}", &url[..url.len().min(100)]));
     }
     Ok(url)
 }
 
-/// Google Lens - the F0 risk item. The Linux port opens the returned URL through xdg-open.
+/// Google Lens - opens via uploadbyurl so the user's browser handles Lens with its own session,
+/// falling back to direct v3/upload if temporary hosting fails.
 #[tauri::command]
 pub async fn open_lens(jpeg_base64: String) -> Result<serde_json::Value, String> {
     use base64::Engine;
@@ -129,11 +173,20 @@ pub async fn open_lens(jpeg_base64: String) -> Result<serde_json::Value, String>
         .decode(jpeg_base64.trim())
         .map_err(|e| format!("invalid base64: {e}"))?;
 
+    if let Ok(image_url) = upload_to_host(&jpeg).await {
+        let lens_url = format!(
+            "https://lens.google.com/uploadbyurl?url={}",
+            urlencoding::encode(&image_url)
+        );
+        eprintln!("zeroflow: lens uploadbyurl -> {lens_url}");
+        let _ = crate::hotkey::open_url(lens_url.clone());
+        return Ok(serde_json::json!({ "url": lens_url }));
+    }
+
     let client = build_lens_client(reqwest::redirect::Policy::none())?;
     let warmup_cookies = fetch_lens_warmup_cookies(&client).await;
 
-    // Same upload as CircleFlow's GoogleLensBrowserOperation: a single
-    // encoded_image field with the raw JPEG, posted to v3/upload.
+    // Fallback: direct v3/upload.
     let resp = post_lens_upload(&client, &warmup_cookies, jpeg).await?;
 
     eprintln!("zeroflow: lens upload status {}", resp.status());
