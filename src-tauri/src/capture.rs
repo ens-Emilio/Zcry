@@ -24,20 +24,16 @@ pub async fn grab_frame(interactive: bool) -> Result<String, String> {
 }
 
 pub async fn grab_frame_inner(interactive: bool) -> Result<String, String> {
-    let proxy = ashpd::desktop::screenshot::ScreenshotProxy::new()
-        .await
-        .map_err(|e| format!("portal connect failed: {e}"))?;
-    let response = proxy
-        .screenshot(None, ashpd::desktop::screenshot::ScreenshotOptions::default().set_modal(false).set_interactive(interactive))
-        .await
-        .map_err(|e| format!("portal screenshot failed: {e}"))?
-        .response()
-        .map_err(|e| format!("portal screenshot failed: {e}"))?;
+    let bytes = match grab_via_portal(interactive).await {
+        Ok(b) => b,
+        Err(portal_err) => {
+            eprintln!("zcry: portal screenshot unavailable ({portal_err}), trying CLI fallback");
+            grab_via_cli_fallback().await.map_err(|cli_err| {
+                format!("{portal_err}; fallback failed: {cli_err}")
+            })?
+        }
+    };
 
-    let uri = response.uri().to_string();
-    let path = uri.strip_prefix("file://").unwrap_or(&uri).to_string();
-
-    let bytes = std::fs::read(&path).map_err(|e| format!("read screenshot {path}: {e}"))?;
     let img = image::load_from_memory(&bytes).map_err(|e| format!("decode screenshot: {e}"))?;
 
     let mut png = Vec::new();
@@ -49,6 +45,66 @@ pub async fn grab_frame_inner(interactive: bool) -> Result<String, String> {
 
     let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
     Ok(format!("data:image/png;base64,{b64}"))
+}
+
+async fn grab_via_portal(interactive: bool) -> Result<Vec<u8>, String> {
+    let proxy = ashpd::desktop::screenshot::ScreenshotProxy::new()
+        .await
+        .map_err(|e| format!("portal connect failed: {e}"))?;
+    let response = proxy
+        .screenshot(
+            None,
+            ashpd::desktop::screenshot::ScreenshotOptions::default()
+                .set_modal(false)
+                .set_interactive(interactive),
+        )
+        .await
+        .map_err(|e| format!("portal screenshot failed: {e}"))?
+        .response()
+        .map_err(|e| format!("portal screenshot failed: {e}"))?;
+
+    let uri = response.uri().to_string();
+    let path = uri.strip_prefix("file://").unwrap_or(&uri).to_string();
+    std::fs::read(&path).map_err(|e| format!("read screenshot {path}: {e}"))
+}
+
+async fn grab_via_cli_fallback() -> Result<Vec<u8>, String> {
+    let tmp_path = std::env::temp_dir().join(format!("zcry-capture-{}.png", uuid::Uuid::new_v4()));
+    let path_str = tmp_path.to_string_lossy().to_string();
+
+    let candidates: [(&str, Vec<&str>); 4] = [
+        ("spectacle", vec!["-f", "-b", "-n", "-o", &path_str]),
+        ("grim", vec![&path_str]),
+        ("gnome-screenshot", vec!["-f", &path_str]),
+        ("scrot", vec![&path_str]),
+    ];
+
+    let mut errors = Vec::new();
+    for (bin, args) in candidates {
+        let _ = std::fs::remove_file(&tmp_path);
+        match tokio::process::Command::new(bin).args(&args).output().await {
+            Ok(out) if out.status.success() => {
+                if let Ok(bytes) = std::fs::read(&tmp_path) {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    if !bytes.is_empty() {
+                        eprintln!("zcry: captured frame via {bin}");
+                        return Ok(bytes);
+                    }
+                }
+                errors.push(format!("{bin}: exited ok but produced no file"));
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                errors.push(format!("{bin}: {} {}", out.status, stderr.trim()));
+            }
+            Err(e) => {
+                errors.push(format!("{bin}: {e}"));
+            }
+        }
+    }
+
+    let _ = std::fs::remove_file(&tmp_path);
+    Err(errors.join(" | "))
 }
 
 /// Returns the last captured frame as a PNG data URL, if any.
