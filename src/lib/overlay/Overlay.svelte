@@ -34,6 +34,7 @@
   let mode = $state<"lasso" | "crop" | "text" | null>(null);
   let searchProvider = $state(settings.searchProviderId);
   let searchMenuOpen = $state(false);
+  let textMenuOpen = $state(false);
   let translateMenuOpen = $state(false);
   let translationResult = $state<string | null>(null);
   let askAiOpen = $state(false);
@@ -585,15 +586,18 @@
         {/if}
         <div class="crop-toolbar" role="toolbar" aria-label="Selection actions">
           <div class="search-dropdown">
-            <button class="chip primary" onclick={() => (searchMenuOpen = !searchMenuOpen)}>
-              Search
-              <span class="caret">▾</span>
+            <button
+              class="chip primary"
+              onclick={() => {
+                searchMenuOpen = !searchMenuOpen;
+                textMenuOpen = false;
+                translateMenuOpen = false;
+              }}
+            >
+              Search <span class="caret">▾</span>
             </button>
             {#if searchMenuOpen}
               <div class="search-menu open">
-                <button class="menu-item" onclick={() => selectProvider("tracemoe")}>
-                  <span class="menu-icon">🔍</span> trace.moe
-                </button>
                 <button class="menu-item" onclick={() => selectProvider("googlelens")}>
                   <span class="menu-icon">🌐</span> Google Lens
                 </button>
@@ -603,12 +607,64 @@
                 <button class="menu-item" onclick={() => selectProvider("pinterest")}>
                   <span class="menu-icon">📌</span> Pinterest
                 </button>
+                <button class="menu-item" onclick={() => selectProvider("tracemoe")}>
+                  <span class="menu-icon">🔍</span> trace.moe
+                </button>
               </div>
             {/if}
           </div>
-          <button class="chip" onclick={onOcrText}>Text</button>
           <div class="search-dropdown">
-            <button class="chip" onclick={() => (translateMenuOpen = !translateMenuOpen)}>
+            <button
+              class="chip"
+              onclick={() => {
+                textMenuOpen = !textMenuOpen;
+                searchMenuOpen = false;
+                translateMenuOpen = false;
+              }}
+            >
+              Text <span class="caret">▾</span>
+            </button>
+            {#if textMenuOpen}
+              <div class="search-menu open">
+                <button
+                  class="menu-item"
+                  onclick={() => {
+                    textMenuOpen = false;
+                    void onOcrText();
+                  }}
+                >
+                  <span class="menu-icon">📋</span> Copy text (OCR)
+                </button>
+                <button
+                  class="menu-item"
+                  onclick={() => {
+                    textMenuOpen = false;
+                    void onOcrSelect();
+                  }}
+                >
+                  <span class="menu-icon">🔤</span> Select words
+                </button>
+                <button
+                  class="menu-item"
+                  onclick={() => {
+                    textMenuOpen = false;
+                    void onOcrSearchText();
+                  }}
+                >
+                  <span class="menu-icon">🔎</span> Search text
+                </button>
+              </div>
+            {/if}
+          </div>
+          <div class="search-dropdown">
+            <button
+              class="chip"
+              onclick={() => {
+                translateMenuOpen = !translateMenuOpen;
+                searchMenuOpen = false;
+                textMenuOpen = false;
+              }}
+            >
               Translate <span class="caret">▾</span>
             </button>
             {#if translateMenuOpen}
@@ -634,16 +690,14 @@
               </div>
             {/if}
           </div>
-          <button class="chip" onclick={onOcrSearchText}>Search text</button>
-          <button class="chip" onclick={onOcrSelect}>Select words</button>
           <button class="chip" class:active={askAiOpen} onclick={toggleAskAi}>Ask AI</button>
           <button class="chip" class:active={musicBusy} onclick={onMusic}>
-            {musicBusy ? "Stop music" : "Music"}
+            {musicBusy ? "Stop" : "Music"}
           </button>
           <button class="chip" onclick={onScanQr}>QR</button>
           <button class="chip" onclick={onCopyImage}>Copy</button>
           <button class="chip" onclick={onSaveImage}>Save</button>
-          <button class="chip" onclick={onCloseCrop}>Close</button>
+          <button class="chip close-chip" onclick={onCloseCrop} aria-label="Close" title="Close (Esc)">✕</button>
         </div>
       </div>
     {:else if mode === "text"}
@@ -790,17 +844,29 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 10px;
-    max-width: 92vw;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 999px;
+    background: rgba(20, 20, 24, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    max-width: min(86vw, 720px);
   }
   .chip {
-    padding: 9px 18px;
+    padding: 7px 13px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.28);
-    background: rgba(30, 30, 32, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(36, 36, 40, 0.9);
     color: #f2f2f4;
-    font-size: 14px;
+    font-size: 13px;
+    line-height: 1.2;
+    white-space: nowrap;
     cursor: pointer;
+  }
+  .close-chip {
+    padding: 7px 10px;
+    color: rgba(242, 242, 244, 0.78);
   }
   .chip:hover {
     background: rgba(60, 60, 64, 0.9);
@@ -834,7 +900,7 @@
   .search-menu {
     position: absolute;
     top: 100%;
-    right: 0;
+    left: 0;
     margin-top: 6px;
     background: rgba(30, 30, 32, 0.96);
     border: 1px solid rgba(255, 255, 255, 0.18);
