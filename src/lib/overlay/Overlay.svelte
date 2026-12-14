@@ -69,6 +69,7 @@
   function resetOverlayState() {
     mode = null;
     searchMenuOpen = false;
+    textMenuOpen = false;
     translateMenuOpen = false;
     translationResult = null;
     askAiOpen = false;
@@ -110,9 +111,10 @@
   }
 
   function handleDocumentClick(e: MouseEvent) {
-    const target = e.target as HTMLElement;
-    if (!target.closest(".search-dropdown")) {
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest(".search-dropdown")) {
       searchMenuOpen = false;
+      textMenuOpen = false;
       translateMenuOpen = false;
     }
   }
@@ -588,7 +590,9 @@
           <div class="search-dropdown">
             <button
               class="chip primary"
-              onclick={() => {
+              type="button"
+              onclick={(e) => {
+                e.stopPropagation();
                 searchMenuOpen = !searchMenuOpen;
                 textMenuOpen = false;
                 translateMenuOpen = false;
@@ -616,7 +620,9 @@
           <div class="search-dropdown">
             <button
               class="chip"
-              onclick={() => {
+              type="button"
+              onclick={(e) => {
+                e.stopPropagation();
                 textMenuOpen = !textMenuOpen;
                 searchMenuOpen = false;
                 translateMenuOpen = false;
@@ -659,7 +665,9 @@
           <div class="search-dropdown">
             <button
               class="chip"
-              onclick={() => {
+              type="button"
+              onclick={(e) => {
+                e.stopPropagation();
                 translateMenuOpen = !translateMenuOpen;
                 searchMenuOpen = false;
                 textMenuOpen = false;
@@ -899,25 +907,15 @@
   }
   .search-menu {
     position: absolute;
-    top: 100%;
+    bottom: calc(100% + 8px);
     left: 0;
-    margin-top: 6px;
-    background: rgba(30, 30, 32, 0.96);
+    background: rgba(24, 24, 28, 0.98);
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 10px;
     padding: 6px;
-    min-width: 180px;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(-8px);
-    transition: opacity 0.15s, transform 0.15s, visibility 0.15s;
-    z-index: 20;
-  }
-  .search-menu.open {
-    opacity: 1;
-    visibility: visible;
-    transform: translateY(0);
+    min-width: 190px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65);
+    z-index: 100;
   }
   .menu-item {
     display: flex;
