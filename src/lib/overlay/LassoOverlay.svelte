@@ -1,6 +1,6 @@
 <script lang="ts">
   // Lasso overlay (Canvas 2D). Pointer drag -> sampled path -> bounds on release.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
     LassoPath,
     appendSampledPoint,
@@ -126,9 +126,12 @@
   }
 
   $effect(() => {
-    sourceDataUrl;
-    resetSessionState();
-    loadSource();
+    const url = sourceDataUrl;
+    untrack(() => {
+      void url;
+      resetSessionState();
+      loadSource();
+    });
   });
 
   onMount(() => {
