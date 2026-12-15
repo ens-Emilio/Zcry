@@ -17,6 +17,9 @@ use crate::capture;
 static LAST_TOGGLE: Mutex<Option<Instant>> = Mutex::new(None);
 static PORTAL_TASK: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
 
+const TOGGLE_OVERLAY_EVENT: &str = "zeroflow://toggle-overlay";
+const OVERLAY_FRAME_EVENT: &str = "zeroflow://overlay-frame";
+
 fn is_wayland_session() -> bool {
     std::env::var("XDG_SESSION_TYPE")
         .map(|v| v.eq_ignore_ascii_case("wayland"))
@@ -216,6 +219,10 @@ pub fn set_hotkeys_paused(app: tauri::AppHandle, paused: bool) -> Result<(), Str
     apply_hotkeys_paused(&app, paused)
 }
 
+pub fn toggle_overlay_window(app: tauri::AppHandle) {
+    spawn_overlay_toggle(app);
+}
+
 pub(crate) fn spawn_overlay_toggle(handle: tauri::AppHandle) {
     // Spawn async: grab the frame BEFORE showing the overlay so
     // the screenshot does not contain the overlay itself.
@@ -226,7 +233,7 @@ pub(crate) fn spawn_overlay_toggle(handle: tauri::AppHandle) {
         if let Some(overlay) = handle.get_webview_window("overlay") {
             if overlay.is_visible().unwrap_or(false) {
                 let _ = overlay.close();
-                let _ = handle.emit("toggle-overlay", String::new());
+                let _ = handle.emit(TOGGLE_OVERLAY_EVENT, String::new());
                 return;
             }
         }
@@ -266,7 +273,7 @@ pub(crate) fn spawn_overlay_toggle(handle: tauri::AppHandle) {
                 std::thread::sleep(std::time::Duration::from_millis(150));
                 let _ = w2.set_focus();
             });
-            let _ = handle.emit("toggle-overlay", url);
+            let _ = handle.emit(TOGGLE_OVERLAY_EVENT, url);
         }
         if let Err(e) = overlay {
             eprintln!("zeroflow: overlay create ERR: {e}");
@@ -274,28 +281,71 @@ pub(crate) fn spawn_overlay_toggle(handle: tauri::AppHandle) {
     });
 }
 
-/// Copies a JPEG (base64) to the system clipboard via wl-copy (Wayland).
-#[tauri::command]
-pub fn copy_image(jpeg_base64: String) -> Result<bool, String> {
-    use base64::Engine;
+fn run_clipboard_command(program: &str, args: &[&str], bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(jpeg_base64.trim())
-        .map_err(|e| format!("base64 decode: {e}"))?;
-    let child = Command::new("wl-copy")
-        .arg("-t")
-        .arg("image/jpeg")
+
+    let mut child = Command::new(program)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("wl-copy spawn: {e} (is wl-clipboard installed?)"))?;
-    {
-        let mut stdin = child.stdin.unwrap();
-        stdin.write_all(&bytes).map_err(|e| format!("wl-copy write: {e}"))?;
+        .map_err(|e| format!("{program} spawn: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(bytes)
+            .map_err(|e| format!("{program} write: {e}"))?;
     }
-    Ok(true)
+
+    let status = child.wait().map_err(|e| format!("{program} wait: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} exited with {status}"))
+    }
+}
+
+fn detect_image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        "image/png"
+    } else {
+        "image/jpeg"
+    }
+}
+
+fn copy_image_with_runner<F>(
+    wayland_display: Option<&str>,
+    bytes: &[u8],
+    mut runner: F,
+) -> Result<bool, String>
+where
+    F: FnMut(&str, &[&str], &[u8]) -> Result<(), String>,
+{
+    let mime = detect_image_mime(bytes);
+    let has_wayland = wayland_display.is_some_and(|v| !v.trim().is_empty());
+    if has_wayland {
+        match runner("wl-copy", &["-t", mime], bytes) {
+            Ok(()) => return Ok(true),
+            Err(wl_err) => {
+                return runner("xclip", &["-selection", "clipboard", "-t", mime], bytes)
+                    .map(|()| true)
+                    .map_err(|x11_err| format!("clipboard copy failed: {wl_err}; {x11_err}"));
+            }
+        }
+    }
+    runner("xclip", &["-selection", "clipboard", "-t", mime], bytes)
+        .map(|()| true)
+        .map_err(|x11_err| format!("clipboard copy failed: {x11_err}"))
+}
+
+/// Copies a JPEG or PNG (base64 or data URL) to the system clipboard via wl-copy (Wayland) or xclip (X11).
+#[tauri::command]
+pub fn copy_image(jpeg_base64: String) -> Result<bool, String> {
+    let bytes = decode_export_base64(&jpeg_base64)?;
+    let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+    copy_image_with_runner(wayland_display.as_deref(), &bytes, run_clipboard_command)
 }
 
 /// Saves a JPEG to a user-chosen path (native file dialog) and returns the path.
@@ -318,17 +368,70 @@ pub async fn save_image(jpeg_base64: String) -> Result<Option<String>, String> {
     Ok(Some(path.display().to_string()))
 }
 
+fn decode_export_base64(data_base64: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    let trimmed = data_base64.trim();
+    let payload = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+        let Some((header, body)) = trimmed.split_once(',') else {
+            return Err("invalid data URL: missing comma separator".into());
+        };
+        if !header.to_ascii_lowercase().ends_with(";base64") {
+            return Err("invalid data URL: expected ;base64,".into());
+        }
+        body.trim()
+    } else {
+        trimmed
+    };
+    base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|e| format!("base64 decode: {e}"))
+}
+
 #[tauri::command]
-pub fn open_settings(window: tauri::Window) {
-    if let Some(settings) = window.get_webview_window("settings") {
+pub async fn save_export_file(
+    data_base64: String,
+    default_filename: String,
+    filter_name: String,
+    extensions: Vec<String>,
+) -> Result<Option<String>, String> {
+    let bytes = decode_export_base64(&data_base64)?;
+    let mut dialog = rfd::AsyncFileDialog::new();
+    let trimmed_name = default_filename.trim();
+    if !trimmed_name.is_empty() {
+        dialog = dialog.set_file_name(trimmed_name);
+    }
+    let ext_refs: Vec<&str> = extensions
+        .iter()
+        .map(|s| s.trim().trim_start_matches('.'))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !ext_refs.is_empty() {
+        let name = if filter_name.trim().is_empty() {
+            "File"
+        } else {
+            filter_name.trim()
+        };
+        dialog = dialog.add_filter(name, &ext_refs);
+    }
+    let Some(handle) = dialog.save_file().await else {
+        return Ok(None);
+    };
+    let path = handle.path().to_path_buf();
+    std::fs::write(&path, &bytes).map_err(|e| format!("write {path:?}: {e}"))?;
+    Ok(Some(path.display().to_string()))
+}
+
+#[tauri::command]
+pub fn open_settings(app: tauri::AppHandle) {
+    if let Some(settings) = app.get_webview_window("settings") {
         let _ = settings.show();
         let _ = settings.set_focus();
     }
 }
 
 #[tauri::command]
-pub fn open_music(window: tauri::Window) {
-    if let Some(music) = window.get_webview_window("music") {
+pub fn open_music(app: tauri::AppHandle) {
+    if let Some(music) = app.get_webview_window("music") {
         let _ = music.show();
         let _ = music.set_focus();
     }
@@ -391,14 +494,17 @@ pub async fn show_overlay(window: &tauri::Window) {
         // Grab screenshot and emit to frontend for backdrop.
         // shortcut: interactive=false skips the picker where possible.
         if let Ok(data_url) = capture::grab_frame(false).await {
-            let _ = overlay.emit("overlay-frame", data_url);
+            let _ = overlay.emit(OVERLAY_FRAME_EVENT, data_url);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_shortcut, to_xdg_trigger};
+    use super::{
+        copy_image_with_runner, decode_export_base64, detect_image_mime, parse_shortcut,
+        to_xdg_trigger, OVERLAY_FRAME_EVENT, TOGGLE_OVERLAY_EVENT,
+    };
     use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 
     #[test]
@@ -434,5 +540,118 @@ mod tests {
         );
         assert!(parse_shortcut("").is_err());
         assert!(parse_shortcut("Ctrl+").is_err());
+    }
+
+    #[test]
+    fn copy_image_uses_wayland_then_falls_back_to_xclip() {
+        let mut calls: Vec<String> = Vec::new();
+        let ok = copy_image_with_runner(Some("wayland-0"), b"jpg", |prog, args, _| {
+            calls.push(format!("{prog} {}", args.join(" ")));
+            Ok(())
+        })
+        .unwrap();
+        assert!(ok);
+        assert_eq!(calls, vec!["wl-copy -t image/jpeg"]);
+
+        let mut fallback_calls: Vec<String> = Vec::new();
+        let ok_fallback =
+            copy_image_with_runner(Some("wayland-0"), b"jpg", |prog, args, _| {
+                fallback_calls.push(format!("{prog} {}", args.join(" ")));
+                if prog == "wl-copy" {
+                    Err("wl-copy failed".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap();
+        assert!(ok_fallback);
+        assert_eq!(
+            fallback_calls,
+            vec![
+                "wl-copy -t image/jpeg",
+                "xclip -selection clipboard -t image/jpeg"
+            ]
+        );
+
+        let mut x11_calls: Vec<String> = Vec::new();
+        let ok_x11 = copy_image_with_runner(None, b"jpg", |prog, args, _| {
+            x11_calls.push(format!("{prog} {}", args.join(" ")));
+            Ok(())
+        })
+        .unwrap();
+        assert!(ok_x11);
+        assert_eq!(x11_calls, vec!["xclip -selection clipboard -t image/jpeg"]);
+
+        let err = copy_image_with_runner(Some("wayland-0"), b"jpg", |prog, _, _| {
+            Err(format!("{prog} unavailable"))
+        })
+        .unwrap_err();
+        assert!(err.contains("wl-copy unavailable"));
+        assert!(err.contains("xclip unavailable"));
+    }
+
+    #[test]
+    fn decode_export_base64_handles_raw_and_data_url_prefixes() {
+        assert_eq!(decode_export_base64("  aGVsbG8=  ").unwrap(), b"hello");
+        assert_eq!(
+            decode_export_base64("data:image/png;base64,aGVsbG8=").unwrap(),
+            b"hello"
+        );
+        assert_eq!(
+            decode_export_base64("DATA:application/pdf;base64,d29ybGQ=").unwrap(),
+            b"world"
+        );
+        assert!(decode_export_base64("data:text/plain,hello").is_err());
+        assert!(decode_export_base64("not-valid-base64!!!").is_err());
+    }
+
+    #[test]
+    fn event_names_use_zeroflow_prefix() {
+        assert_eq!(TOGGLE_OVERLAY_EVENT, "zeroflow://toggle-overlay");
+        assert_eq!(OVERLAY_FRAME_EVENT, "zeroflow://overlay-frame");
+    }
+
+    #[test]
+    fn copy_image_detects_png_magic_bytes_and_defaults_to_jpeg() {
+        let png_bytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        let jpeg_bytes = [0xFF, 0xD8, 0xFF, 0xE0];
+
+        assert_eq!(detect_image_mime(&png_bytes), "image/png");
+        assert_eq!(detect_image_mime(&jpeg_bytes), "image/jpeg");
+        assert_eq!(detect_image_mime(&[0x89, 0x50, 0x4E]), "image/jpeg");
+
+        let mut wayland_calls: Vec<String> = Vec::new();
+        copy_image_with_runner(Some("wayland-0"), &png_bytes, |prog, args, _| {
+            wayland_calls.push(format!("{prog} {}", args.join(" ")));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(wayland_calls, vec!["wl-copy -t image/png"]);
+
+        let mut fallback_calls: Vec<String> = Vec::new();
+        copy_image_with_runner(Some("wayland-0"), &png_bytes, |prog, args, _| {
+            fallback_calls.push(format!("{prog} {}", args.join(" ")));
+            if prog == "wl-copy" {
+                Err("wl-copy failed".into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            fallback_calls,
+            vec![
+                "wl-copy -t image/png",
+                "xclip -selection clipboard -t image/png"
+            ]
+        );
+
+        let mut x11_calls: Vec<String> = Vec::new();
+        copy_image_with_runner(None, &png_bytes, |prog, args, _| {
+            x11_calls.push(format!("{prog} {}", args.join(" ")));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(x11_calls, vec!["xclip -selection clipboard -t image/png"]);
     }
 }

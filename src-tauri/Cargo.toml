@@ -1,6 +1,6 @@
 [package]
 name = "zeroflow"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Circle to Search for Linux — Tauri + Svelte port of CircleFlow"
@@ -18,9 +18,10 @@ ashpd = { version = "0.13", features = ["screenshot", "global_shortcuts"] }  # x
 futures-util = "0.3"
 notify-rust = "4"                     # libnotify
 dirs = "5"                            # XDG paths
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 # Capture / image
-image = { version = "0.25", features = ["jpeg", "png"] }
+image = { version = "0.25", features = ["jpeg", "png", "webp"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "multipart", "json"] }
 rfd = "0.15"
 rxing = "0.8"

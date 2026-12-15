@@ -59,8 +59,10 @@ pub async fn search_tracemoe_inner(jpeg_base64: String) -> Result<serde_json::Va
 }
 
 /// Yandex Images - requires session cookies + upload flow. Port of YandexImagesProvider.cs.
-#[tauri::command]
-pub async fn search_yandex(jpeg_base64: String) -> Result<serde_json::Value, String> {
+pub(crate) async fn search_yandex(
+    jpeg_base64: String,
+    open_browser: bool,
+) -> Result<serde_json::Value, String> {
     use base64::Engine;
     let jpeg = base64::engine::general_purpose::STANDARD
         .decode(jpeg_base64.trim())
@@ -70,13 +72,17 @@ pub async fn search_yandex(jpeg_base64: String) -> Result<serde_json::Value, Str
         "https://yandex.com/images/search?rpt=imageview&url={}",
         urlencoding::encode(&url)
     );
-    let _ = crate::hotkey::open_url(search.clone());
+    if open_browser {
+        let _ = crate::hotkey::open_url(search.clone());
+    }
     Ok(serde_json::json!({ "url": search }))
 }
 
 /// Pinterest - HTTP flow. Port of PinterestProvider.cs.
-#[tauri::command]
-pub async fn search_pinterest(jpeg_base64: String) -> Result<serde_json::Value, String> {
+pub(crate) async fn search_pinterest(
+    jpeg_base64: String,
+    open_browser: bool,
+) -> Result<serde_json::Value, String> {
     use base64::Engine;
     let jpeg = base64::engine::general_purpose::STANDARD
         .decode(jpeg_base64.trim())
@@ -86,7 +92,9 @@ pub async fn search_pinterest(jpeg_base64: String) -> Result<serde_json::Value, 
         "https://www.pinterest.com/visual-search/?image_url={}",
         urlencoding::encode(&url)
     );
-    let _ = crate::hotkey::open_url(search.clone());
+    if open_browser {
+        let _ = crate::hotkey::open_url(search.clone());
+    }
     Ok(serde_json::json!({ "url": search }))
 }
 
@@ -165,8 +173,10 @@ async fn upload_to_0x0(jpeg: &[u8]) -> Result<String, String> {
 
 /// Google Lens - opens via uploadbyurl so the user's browser handles Lens with its own session,
 /// falling back to direct v3/upload if temporary hosting fails.
-#[tauri::command]
-pub async fn open_lens(jpeg_base64: String) -> Result<serde_json::Value, String> {
+pub(crate) async fn open_lens(
+    jpeg_base64: String,
+    open_browser: bool,
+) -> Result<serde_json::Value, String> {
     use base64::Engine;
     eprintln!("zeroflow: open_lens invoked, {} b64 chars", jpeg_base64.len());
     let jpeg = base64::engine::general_purpose::STANDARD
@@ -179,7 +189,9 @@ pub async fn open_lens(jpeg_base64: String) -> Result<serde_json::Value, String>
             urlencoding::encode(&image_url)
         );
         eprintln!("zeroflow: lens uploadbyurl -> {lens_url}");
-        let _ = crate::hotkey::open_url(lens_url.clone());
+        if open_browser {
+            let _ = crate::hotkey::open_url(lens_url.clone());
+        }
         return Ok(serde_json::json!({ "url": lens_url }));
     }
 
@@ -194,7 +206,9 @@ pub async fn open_lens(jpeg_base64: String) -> Result<serde_json::Value, String>
     // Lens answers with a redirect to the results page.
     if let Some(url) = extract_redirect_url(&resp) {
         eprintln!("zeroflow: lens results url: {}", url);
-        let _ = crate::hotkey::open_url(url.clone());
+        if open_browser {
+            let _ = crate::hotkey::open_url(url.clone());
+        }
         return Ok(serde_json::json!({ "url": url }));
     }
 
@@ -213,7 +227,9 @@ pub async fn open_lens(jpeg_base64: String) -> Result<serde_json::Value, String>
                 || href.contains("udm=26")
                 || href.contains("tbm=isch")
             {
-                let _ = crate::hotkey::open_url(href.to_string());
+                if open_browser {
+                    let _ = crate::hotkey::open_url(href.to_string());
+                }
                 return Ok(serde_json::json!({ "url": href }));
             }
         }
@@ -447,6 +463,7 @@ fn collect_lens_words(
                             y: px_y,
                             width: px_w,
                             height: px_h,
+                            confidence: 100.0,
                         });
                         return;
                     }
