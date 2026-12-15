@@ -1,0 +1,113 @@
+id: com.github.keekyslusus.zeroflow
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node20
+command: zeroflow
+
+# Build locally with:
+#   flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+#   flatpak install --user flathub org.gnome.Platform//47 org.gnome.Sdk//47 \
+#     org.freedesktop.Sdk.Extension.rust-stable//24.08 \
+#     org.freedesktop.Sdk.Extension.node20//24.08
+#   flatpak-builder --user --install --force-clean build-dir \
+#     packaging/flatpak/com.github.keekyslusus.zeroflow.yml
+
+finish-args:
+  # Display & IPC
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+  # Network access for visual search, translation, and Shazam fingerprinting
+  - --share=network
+
+  # Audio loopback for Shazam music recognition (PipeWire + PulseAudio parec compat)
+  - --socket=pipewire
+  - --socket=pulseaudio
+
+  # Desktop portals (ScreenCast, GlobalShortcuts, Screenshot) and notifications/tray
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --talk-name=org.freedesktop.portal.ScreenCast
+  - --talk-name=org.freedesktop.portal.GlobalShortcuts
+  - --talk-name=org.freedesktop.portal.Screenshot
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=com.github.keekyslusus.zeroflow
+
+  # WebKitGTK Wayland compositing workaround matching src-tauri/src/main.rs
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node20/bin
+  env:
+    CARGO_HOME: /run/build/zeroflow/cargo
+    PNPM_HOME: /run/build/zeroflow/pnpm
+    npm_config_offline: 'true'
+
+modules:
+  - name: leptonica
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_PROG=OFF
+      - -DSW_BUILD=OFF
+      - -DBUILD_SHARED_LIBS=ON
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz
+        sha256: c0e3a206b1e53c07d0aa13c867172b8505f3b0cf510be24cf37c8b81a4a24a84
+    cleanup:
+      - /include
+      - /lib/cmake
+      - /lib/pkgconfig
+
+  - name: tesseract
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DBUILD_TESTS=OFF
+      - -DUSE_SYSTEM_ICU=ON
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.0.tar.gz
+        sha256: f2f74f97d3bb37388bd4137a10e03849c5d3a7f5e16c637cb8e729094e95f861
+    cleanup:
+      - /include
+      - /lib/cmake
+      - /lib/pkgconfig
+      - /share/man
+
+  - name: tessdata-eng
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 eng.traineddata /app/share/tessdata/eng.traineddata
+    sources:
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+
+  - name: zeroflow
+    buildsystem: simple
+    build-commands:
+      # Generate cargo-sources.json and pnpm offline store before offline Flathub builds.
+      - npm install -g pnpm@9
+      - pnpm install --frozen-lockfile --offline
+      - pnpm build
+      - cargo build --release --offline --manifest-path src-tauri/Cargo.toml
+      - install -Dm755 src-tauri/target/release/zeroflow /app/bin/zeroflow
+      - install -Dm644 static/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.github.keekyslusus.zeroflow.png
+      - install -Dm644 packaging/linux/com.github.keekyslusus.zeroflow.desktop /app/share/applications/com.github.keekyslusus.zeroflow.desktop
+      - sed 's|^Exec=.*|Exec=/app/bin/zeroflow|' packaging/linux/com.github.keekyslusus.zeroflow.service > com.github.keekyslusus.zeroflow.service.tmp
+      - install -Dm644 com.github.keekyslusus.zeroflow.service.tmp /app/share/dbus-1/services/com.github.keekyslusus.zeroflow.service
+      - install -d /app/share/zeroflow/sounds
+      - install -m644 static/sounds/*.wav /app/share/zeroflow/sounds/
+    sources:
+      - type: dir
+        path: ../..
+      # For reproducible/Flathub builds, replace `type: dir` with git tag + generated cargo/npm sources:
+      # - cargo-sources.json
+      # - node-sources.json

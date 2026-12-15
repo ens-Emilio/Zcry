@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Service
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+MimeType=image/png;image/jpeg;image/webp;
+Actions=zeroflowSearch;zeroflowOcr;zeroflowTranslate;
+X-KDE-Submenu=ZeroFlow
+
+[Desktop Action zeroflowSearch]
+Name=Search Image with ZeroFlow
+Icon=com.github.keekyslusus.zeroflow
+Exec=zeroflow %f
+
+[Desktop Action zeroflowOcr]
+Name=Extract Text (OCR) with ZeroFlow
+Icon=com.github.keekyslusus.zeroflow
+Exec=zeroflow --ocr %f
+
+[Desktop Action zeroflowTranslate]
+Name=Translate Image with ZeroFlow
+Icon=com.github.keekyslusus.zeroflow
+Exec=zeroflow --translate %f

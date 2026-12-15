@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Application
+Name=ZeroFlow
+GenericName=Screen Search & OCR
+Comment=Circle, capture, and search anything on your Linux screen
+Exec=zeroflow %F
+Icon=com.github.keekyslusus.zeroflow
+Terminal=false
+Categories=Utility;
+Keywords=circle;search;ocr;qr;screenshot;translate;shazam;music;lens;
+MimeType=image/png;image/jpeg;image/webp;
+StartupNotify=true
+StartupWMClass=zeroflow
+DBusActivatable=true
+Actions=capture;ocr;music;
+
+[Desktop Action capture]
+Name=Capture Screen Region
+Icon=com.github.keekyslusus.zeroflow
+Exec=zeroflow --capture
+
+[Desktop Action ocr]
+Name=Extract Text (OCR)
+Icon=com.github.keekyslusus.zeroflow
+Exec=zeroflow --ocr
+
+[Desktop Action music]
+Name=Recognize Music
+Icon=com.github.keekyslusus.zeroflow
+Exec=zeroflow --music
