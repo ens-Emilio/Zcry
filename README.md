@@ -4,7 +4,7 @@
 
 **Zcry — Circle, capture, and search anything on your Linux screen**
 
-Version `0.1.1`
+Version `0.1.2`
 
 </div>
 
@@ -15,18 +15,17 @@ Press a shortcut, circle or select any area, and search it with Google Lens, Yan
 
 ## Status
 
-Active Linux release (`v0.1.1`). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system design, [docs/PACKAGING.md](docs/PACKAGING.md) for builds, and [docs/PRIVACY.md](docs/PRIVACY.md) for privacy and data handling.
+Active Linux release (`v0.1.2`). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system design, [docs/PACKAGING.md](docs/PACKAGING.md) for builds, [docs/PRIVACY.md](docs/PRIVACY.md) for privacy and data handling, and [docs/PLANO_EVOLUCAO.md](docs/PLANO_EVOLUCAO.md) for the 10-wave roadmap.
 
 [![Languages](https://img.shields.io/github/languages/top/ens-Emilio/Zcry)](https://github.com/ens-Emilio/Zcry)
 
-## Features (v0.1.1)
+## Features (v0.1.2)
 
-- **Selection & Overlay**: Freehand lasso, overlay pen drawing (`Ctrl+drag` / `Ctrl+Z`), `Ctrl+A` whole-screen selection, animated selection glow, canvas zoom camera, and system accent integration.
-- **Hotkeys & Capture**: Global hotkey (`Ctrl+Alt+Z` default, `Print Screen` support, and pause/resume hotkeys) via `xdg-desktop-portal`.
-- **Visual Search & OCR**: Google Lens (visual search and opt-in Lens OCR), Yandex Images, Pinterest, trace.moe, local Tesseract OCR (`leptess`) with selectable text overlay, and local QR scanning (`rxing`).
-- **Translation & Text AI**: Persistent translation target language selector, Google in-situ image translation with image upscaling, LibreTranslate text translation, and text-only AI Mode.
-- **Music Recognition**: Shazam audio fingerprinting over PipeWire system audio monitor (`parec` with native `pw-record` fallback) and local music history.
-- **Privacy First**: Offline local OCR/QR and opt-in cloud actions documented in [docs/PRIVACY.md](docs/PRIVACY.md).
+- **Selection & Overlay**: Freehand lasso and rectangular selection with live dimensions, post-selection move/resize handles, aspect ratio locks (`1:1`, `4:3`, `16:9`), keyboard pixel nudge, delayed/repeat/window/monitor capture, and capture diagnostics.
+- **Image Editing & Export**: Repositionable vector annotations, opaque redaction masks with local PII detection, step markers, rotate/flip, 4-corner perspective warp, before/after comparison, native PNG/JPEG/WebP export, PDF (image, searchable, bilingual, multipage), and Markdown export.
+- **Visual Search, OCR & Translation**: Per-capture OCR languages, preprocessing & deskew, table CSV/TSV extraction, indent-preserving code copy, confidence review, aligned bilingual translation, personal glossary, translation memory, offline LibreTranslate/`argos-translate`/`trans`, system TTS (`spd-say`/`espeak-ng`), and per-provider privacy policies.
+- **Local Library & Workflows**: Opt-in searchable local library (tags, collections, favorites, trash, retention, dHash similarity, backup/restore), configurable quick actions, capture recipes, `Ctrl+K` command palette, high-contrast/reduced-motion/UI scale accessibility, and `en`/`pt-BR` i18n.
+- **Codes, Media & Linux Integration**: Multi-code & linear barcode scanning, structured QR preview & generator, PipeWire audio source selector & audio file recognition, music favorites/tags/CSV/M3U export, CLI (`--open`, `--capture`, `--ocr`, `--music`, `--action`), native session D-Bus service (`zbus`), Flatpak/RPM manifests, and Dolphin service menu.
 
 ## Stack
 
