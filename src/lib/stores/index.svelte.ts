@@ -1,7 +1,10 @@
 // Minimal runes stores. Svelte 5 uses $state/$derived directly in components;
 // this file holds app-level singletons only.
 
+import type { RecentFrameSummary } from "../ipc.ts";
 import type { Point } from "../overlay/lasso.ts";
+import type { CaptureRecipe, QuickActionBinding } from "../overlay/recipes.ts";
+import type { CustomSearchEngine } from "../search/text-search-engines.ts";
 
 export interface OcrWord {
   text: string;
@@ -9,6 +12,23 @@ export interface OcrWord {
   y: number;
   width: number;
   height: number;
+  confidence?: number;
+}
+
+export interface NamedFolder {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface SettingsProfile {
+  name: string;
+  searchProviderId?: string | null;
+  textSearchEngineId?: string | null;
+  ocrLanguageTag?: string | null;
+  translationTargetLanguage?: string | null;
+  quickActions?: QuickActionBinding[];
+  recipes?: CaptureRecipe[];
 }
 
 export interface Settings {
@@ -37,7 +57,39 @@ export interface Settings {
   useGoogleLensOcr: boolean;
   useSystemAccent: boolean;
   onboardingCompleted: boolean;
+  libraryEnabled: boolean;
+  libraryPath: string;
+  libraryRetentionDays: number;
+  libraryMaxMb: number;
+  highContrast: boolean;
+  reducedMotion: boolean;
+  uiScale: number;
+  toolbarOrder: string[];
+  quickActions: QuickActionBinding[];
+  recipes: CaptureRecipe[];
+  activeProfile: string;
+  profiles: SettingsProfile[];
+  customSearchEngines: CustomSearchEngine[];
+  selfHostedVisualUrl: string;
+  blockedProviders: string[];
+  confirmProviders: string[];
+  namedFolders: NamedFolder[];
+  autostartEnabled: boolean;
+  preferredAudioSource: string | null;
+  filenameTemplate: string;
+  perAppLanguages: Record<string, string>;
 }
+
+export const DEFAULT_TOOLBAR_ORDER: readonly string[] = [
+  "search",
+  "text",
+  "translate",
+  "qr",
+  "music",
+  "copy",
+  "save",
+  "annotate",
+];
 
 export const settings = $state<Settings>({
   hotkeyGesture: "Ctrl+Alt+Z",
@@ -65,19 +117,40 @@ export const settings = $state<Settings>({
   useSystemAccent: true,
   appLanguageTag: "",
   onboardingCompleted: false,
+  libraryEnabled: false,
+  libraryPath: "",
+  libraryRetentionDays: 30,
+  libraryMaxMb: 500,
+  highContrast: false,
+  reducedMotion: false,
+  uiScale: 1.0,
+  toolbarOrder: [...DEFAULT_TOOLBAR_ORDER],
+  quickActions: [],
+  recipes: [],
+  activeProfile: "default",
+  profiles: [],
+  customSearchEngines: [],
+  selfHostedVisualUrl: "",
+  blockedProviders: [],
+  confirmProviders: [],
+  namedFolders: [],
+  autostartEnabled: false,
+  preferredAudioSource: null,
+  filenameTemplate: "{date}_{time}_{width}x{height}_{counter}",
+  perAppLanguages: {},
 });
 
 // Mutable overlay state during a drag session.
 export interface OverlaySession {
   active: boolean;
   mode: "lasso" | "text" | "music" | "widget" | null;
-  screenshotDataUrl: string | null;   // full-screen PNG/JPEG data URL
+  screenshotDataUrl: string | null; // full-screen PNG/JPEG data URL
   screenshotNaturalSize: { w: number; h: number } | null;
   lassoPolygon: Point[] | null;
   selectionBounds: { x: number; y: number; width: number; height: number } | null;
   // Focused crop shown after the lasso completes, before choosing an action.
   croppedDataUrl: string | null;
-  // OCR words for the selectable overlay (Text chip → Select words).
+  // OCR words for the selectable overlay (Text chip -> Select words).
   ocrWords: OcrWord[];
 }
 
@@ -97,6 +170,82 @@ export const musicState = $state({
   lastResult: null as unknown | null,
   history: [] as unknown[],
 });
+
+export interface A11yAnnouncementState {
+  message: string;
+  politeness: "polite" | "assertive";
+  seq: number;
+}
+
+export const a11yAnnouncement = $state<A11yAnnouncementState>({
+  message: "",
+  politeness: "polite",
+  seq: 0,
+});
+
+export function announceA11y(
+  message: string,
+  politeness: "polite" | "assertive" = "polite"
+): void {
+  a11yAnnouncement.message = message;
+  a11yAnnouncement.politeness = politeness;
+  a11yAnnouncement.seq += 1;
+}
+
+export interface RecentFramesState {
+  items: RecentFrameSummary[];
+  selectedId: number | null;
+  loading: boolean;
+}
+
+export const recentFrames = $state<RecentFramesState>({
+  items: [],
+  selectedId: null,
+  loading: false,
+});
+
+export function setRecentFrames(items: RecentFrameSummary[], selectedId: number | null = null): void {
+  recentFrames.items = items;
+  recentFrames.selectedId = selectedId ?? items[0]?.id ?? null;
+}
+
+export interface CompareFrameState {
+  active: boolean;
+  leftDataUrl: string | null;
+  rightDataUrl: string | null;
+  leftLabel: string;
+  rightLabel: string;
+  splitPercent: number;
+}
+
+export const compareFrame = $state<CompareFrameState>({
+  active: false,
+  leftDataUrl: null,
+  rightDataUrl: null,
+  leftLabel: "Original",
+  rightLabel: "Edited",
+  splitPercent: 50,
+});
+
+export function setCompareFrames(
+  leftDataUrl: string,
+  rightDataUrl: string,
+  leftLabel = "Original",
+  rightLabel = "Edited"
+): void {
+  compareFrame.leftDataUrl = leftDataUrl;
+  compareFrame.rightDataUrl = rightDataUrl;
+  compareFrame.leftLabel = leftLabel;
+  compareFrame.rightLabel = rightLabel;
+  compareFrame.splitPercent = 50;
+  compareFrame.active = true;
+}
+
+export function clearCompareFrames(): void {
+  compareFrame.active = false;
+  compareFrame.leftDataUrl = null;
+  compareFrame.rightDataUrl = null;
+}
 
 export const toast = $state({ message: "", isError: false, visible: false });
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
