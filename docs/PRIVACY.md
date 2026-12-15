@@ -5,8 +5,8 @@ Zcry (Circle, capture, and search anything on your Linux screen) is designed to 
 ## 1. Screen Captures and Images
 
 - **In-memory overlay session:** When you press the capture hotkey, Zcry requests a single screenshot through `xdg-desktop-portal` (`ashpd`). The captured frame is held in memory (`LAST_FRAME` in `src-tauri/src/capture.rs`) and passed to the local overlay window only for the active session.
-- **No automatic disk persistence:** Zcry does not save screenshots or cropped selections to disk automatically.
-- **Explicit user actions:** Images are written to disk or clipboard only when you choose **Save** (via the native file dialog) or **Copy** (via `wl-copy` on Wayland).
+- **No automatic disk persistence by default:** Zcry does not save screenshots or cropped selections to disk unless you opt in to the **Local Capture Library** (`$XDG_DATA_HOME/zeroflow/library` or a user-chosen folder).
+- **Explicit user actions & redaction:** Images are written to disk or clipboard only when you choose **Save** (PNG/JPEG/WebP/PDF/Markdown) or **Copy** (`wl-copy` on Wayland, `xclip` fallback on X11). Opaque redaction masks overwrite underlying pixels before export or upload.
 
 ## 2. Offline Local Processing
 

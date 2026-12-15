@@ -33,10 +33,13 @@ Run the checks before publishing:
 ```sh
 cargo check --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml
+pnpm test
 pnpm check
 pnpm build
 pnpm tauri build
 ```
+
+Additional Linux packaging manifests and desktop integration files live in [packaging/](../packaging/README.md) (Flatpak manifest, RPM spec, `.desktop` with actions, D-Bus service template, and KDE Dolphin service menu).
 
 The final local validation also started the release binary for five seconds and confirmed
 HTTP reachability for Lens, trace.moe, and 0x0.st. A compositor smoke test still requires a
